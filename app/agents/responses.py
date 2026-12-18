@@ -1,0 +1,57 @@
+from typing import Any
+
+from app.models.schemas import (
+    AgentUsage,
+    LeadMerge,
+    LeadReview,
+    SpecialistFindings,
+    SpecialistReview,
+)
+
+
+def parse_specialist_response(response: Any) -> SpecialistReview:
+    """Validate structured specialist findings and extract run metrics."""
+
+    content = response.content
+    if isinstance(content, SpecialistFindings):
+        structured = content
+    elif isinstance(content, dict):
+        structured = SpecialistFindings.model_validate(content)
+    elif isinstance(content, list):
+        structured = SpecialistFindings.model_validate({"findings": content})
+    else:
+        raise ValueError("Specialist returned invalid structured output")
+    return SpecialistReview(
+        findings=structured.findings,
+        usage=usage_from_response(response),
+    )
+
+
+def parse_lead_response(response: Any) -> LeadReview:
+    """Validate structured lead output and extract run metrics."""
+
+    content = response.content
+    if isinstance(content, LeadMerge):
+        structured = content
+    elif isinstance(content, dict):
+        structured = LeadMerge.model_validate(content)
+    else:
+        raise ValueError("Lead agent returned invalid structured output")
+    return LeadReview(
+        findings=structured.findings,
+        summary=structured.summary,
+        usage=usage_from_response(response),
+    )
+
+
+def usage_from_response(response: Any) -> AgentUsage:
+    """Return token and cost metrics from an Agno run response, if present."""
+
+    metrics = getattr(response, "metrics", None)
+    if metrics is None:
+        return AgentUsage()
+    return AgentUsage(
+        input_tokens=getattr(metrics, "input_tokens", None),
+        output_tokens=getattr(metrics, "output_tokens", None),
+        cost=getattr(metrics, "cost", None),
+    )

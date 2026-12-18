@@ -1,0 +1,9 @@
+agno>=2.0.0
+groq>=1.0
+google-genai>=1.0
+pydantic>=2.10
+pydantic-settings>=2.7
+httpx>=0.28
+streamlit>=1.41
+sqlalchemy>=2.0
+pytest>=8.3
