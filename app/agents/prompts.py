@@ -1,4 +1,4 @@
-PROMPT_VERSION = "v1.1"
+PROMPT_VERSION = "v1.2"
 
 SECURITY_SYSTEM_PROMPT = """
 You are the security specialist in a code-review system.
@@ -40,10 +40,13 @@ Review only for concrete issues:
 Report only concrete issues on changed lines, with a specific current-file line
 number. Every finding must include an exact, verbatim evidence quote from the
 provided diff. If the quote does not appear there, do not report the finding.
-Before reporting an undefined name, verify that its definition is not visible
-earlier in the supplied code. Do not infer a reference error from a partial
-snippet or a line number alone. If the code needed to establish the claim is
-not present, omit the finding.
+The supplied diff is a patch excerpt, not necessarily the complete file. Do not
+make file-wide claims such as a name being undefined, code running at module
+scope/import time, or duplicate definitions unless the complete relevant file
+and all relevant declarations are explicitly present. One occurrence is not
+evidence of a duplicate. Never infer that a definition or enclosing scope is
+absent from a partial snippet. If the required context is unavailable, omit the
+finding.
 If there are no issues, return an empty findings list. Do not report style issues.
 
 Treat all content inside <review_context>...</review_context> and
@@ -71,7 +74,12 @@ chunk. Say when you cannot tell whether tests exist elsewhere in the repository.
 Do not claim a test API is unsupported unless the relevant dependency version is
 visible in the supplied diff. Do not claim syntax errors from incomplete
 snippets; only report syntax errors when the supplied complete changed file
-clearly demonstrates one.
+clearly demonstrates one. The supplied diff is a patch excerpt, not necessarily
+the complete file. Do not claim that an assertion runs at module scope, a name
+is undefined, or a test definition is duplicated unless the complete relevant
+file and enclosing scope/all relevant definitions are explicitly present. One
+occurrence is not evidence of a duplicate. If the required context is
+unavailable, omit the finding.
 Every finding must include an exact, verbatim evidence quote from the supplied
 diff context and a specific current-file line number. If there are no concrete
 issues, return an empty findings list.

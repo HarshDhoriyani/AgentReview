@@ -240,6 +240,73 @@ def test_pipeline_rejects_findings_without_matching_diff_evidence(
     storage.close()
 
 
+@pytest.mark.parametrize(
+    ("title", "explanation", "source"),
+    [
+        (
+            "Top-level assert references undefined variable",
+            "The assertion runs at module scope, but response is not defined.",
+            "assert response.content == body",
+        ),
+        (
+            "Duplicate test function definition overwrites previous test",
+            "A later definition replaces the earlier test.",
+            "def test_zlib():",
+        ),
+    ],
+)
+def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+    explanation: str,
+    source: str,
+) -> None:
+    async def bug(*args: object, **kwargs: object) -> SpecialistReview:
+        return SpecialistReview(findings=[SpecialistFinding(
+            file="tests/test_decoders.py",
+            line_start=1,
+            line_end=1,
+            category="bug",
+            severity="high",
+            confidence=1.0,
+            title=title,
+            explanation=explanation,
+            evidence=source,
+        )])
+
+    async def empty_specialist(
+        *args: object,
+        **kwargs: object,
+    ) -> SpecialistReview:
+        return SpecialistReview()
+
+    async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
+        assert findings == []
+        return LeadReview(findings=[], summary="No supported findings.")
+
+    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
+    monkeypatch.setattr(pipeline, "review_bug", bug)
+    monkeypatch.setattr(pipeline, "review_test", empty_specialist)
+    monkeypatch.setattr(pipeline, "merge_findings", lead)
+
+    files = [DiffFile("tests/test_decoders.py", "modified", "tests/test_decoders.py", (
+        DiffHunk(1, 1, 1, 1, (f"+{source}",)),
+    ))]
+    storage = ReviewStorage("sqlite:///:memory:")
+    result = asyncio.run(pipeline.run_review(
+        "",
+        files,
+        [ReviewChunk("tests/test_decoders.py", 1, 1, f"+{source}")],
+        settings=Settings(concurrency=3),
+        storage=storage,
+    ))
+
+    assert result.findings == []
+    assert "bug" in result.reviewers_failed
+    assert result.specialist_findings_raw_count == 1
+    storage.close()
+
+
 def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

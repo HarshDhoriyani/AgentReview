@@ -24,6 +24,28 @@ from app.utils.retry import retry_async
 
 logger = logging.getLogger(__name__)
 _TEST_CONTEXT_CHAR_BUDGET = 4000
+_FILE_CONTEXT_CLAIM_MARKERS = (
+    "duplicate definition",
+    "duplicate function",
+    "duplicate test",
+    "overwrites previous",
+    "overwrites the previous",
+    "overwritten by",
+    "module-level",
+    "module level",
+    "top-level",
+    "top level",
+    "module scope",
+    "import-time",
+    "import time",
+    "at import",
+    "undefined name",
+    "undefined variable",
+    "not defined",
+    "nameerror",
+    "unboundlocalerror",
+    "reference error",
+)
 
 
 async def run_review(
@@ -246,11 +268,14 @@ def _ground_findings(
     findings: list[SpecialistFinding],
     chunks: list[ReviewChunk],
 ) -> tuple[list[Finding], int]:
-    """Keep only findings with a matching file, line range, and diff quote."""
+    """Keep findings grounded in a diff excerpt and reject unsupported file-wide claims."""
 
     accepted: list[Finding] = []
     rejected_count = 0
     for finding in findings:
+        if _requires_complete_file_context(finding):
+            rejected_count += 1
+            continue
         matching_chunk = next(
             (
                 chunk
@@ -269,6 +294,13 @@ def _ground_findings(
             finding.model_dump(exclude={"evidence"})
         ))
     return accepted, rejected_count
+
+
+def _requires_complete_file_context(finding: SpecialistFinding) -> bool:
+    """Identify claims that cannot be established from a partial diff excerpt."""
+
+    claim = f"{finding.title}\n{finding.explanation}".casefold()
+    return any(marker in claim for marker in _FILE_CONTEXT_CLAIM_MARKERS)
 
 
 def _quote_in_hunk(quote: str, hunk_text: str) -> bool:
