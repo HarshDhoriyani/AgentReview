@@ -11,7 +11,7 @@ A Python and Streamlit application that reviews GitHub pull requests or pasted u
 - Save review history and decisions in a local SQLite database.
 - Display model usage, estimated cost, reviewer failures, and review truncation when available.
 
-AI-generated findings can be incorrect or incomplete. Verify each finding against the source code and run the project's tests. Changed code is sent to the configured model providers for analysis; do not submit code unless that is allowed by your organization's policies.
+AI-generated findings can be incorrect or incomplete. Verify each finding against the source code and run the project's tests. Claims that depend on complete-file context, such as duplicate definitions or module-level execution, are omitted when only a partial diff is available. Changed code is sent to the configured model providers for analysis; do not submit code unless that is allowed by your organization's policies.
 
 ## Requirements
 
