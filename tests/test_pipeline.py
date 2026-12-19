@@ -75,7 +75,8 @@ def test_pipeline_continues_when_one_specialist_fails(monkeypatch: pytest.Monkey
     ))
 
     assert len(result.findings) == 1
-    assert "bug" in result.reviewers_failed
+    assert result.reviewers_failed == ["bug"]
+    assert result.unsupported_findings_filtered == 0
     assert result.review_id is not None
     assert storage.get_review(result.review_id).result == result
     assert result.tokens_in is None
@@ -235,8 +236,61 @@ def test_pipeline_rejects_findings_without_matching_diff_evidence(
     ))
 
     assert result.findings == []
-    assert "security" in result.reviewers_failed
+    assert result.reviewers_failed == []
     assert result.specialist_findings_raw_count == 1
+    assert result.unsupported_findings_filtered == 1
+    storage.close()
+
+
+def test_pipeline_filters_test_absence_claims_without_repository_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def test(
+        *args: object,
+        **kwargs: object,
+    ) -> SpecialistReview:
+        return SpecialistReview(findings=[SpecialistFinding(
+            file="app.py",
+            line_start=1,
+            line_end=1,
+            category="test",
+            severity="medium",
+            confidence=0.9,
+            title="Missing test coverage for changed behavior",
+            explanation="No test covers the new branch.",
+            evidence="if enabled:",
+        )])
+
+    async def empty_specialist(
+        *args: object,
+        **kwargs: object,
+    ) -> SpecialistReview:
+        return SpecialistReview()
+
+    async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
+        assert findings == []
+        return LeadReview(findings=[], summary="No supported findings.")
+
+    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
+    monkeypatch.setattr(pipeline, "review_bug", empty_specialist)
+    monkeypatch.setattr(pipeline, "review_test", test)
+    monkeypatch.setattr(pipeline, "merge_findings", lead)
+
+    files = [DiffFile("app.py", "modified", "app.py", (
+        DiffHunk(1, 1, 1, 1, ("+if enabled:",)),
+    ))]
+    storage = ReviewStorage("sqlite:///:memory:")
+    result = asyncio.run(pipeline.run_review(
+        "",
+        files,
+        [ReviewChunk("app.py", 1, 1, "+if enabled:")],
+        settings=Settings(concurrency=3),
+        storage=storage,
+    ))
+
+    assert result.findings == []
+    assert result.reviewers_failed == []
+    assert result.unsupported_findings_filtered == 1
     storage.close()
 
 
@@ -302,8 +356,9 @@ def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
     ))
 
     assert result.findings == []
-    assert "bug" in result.reviewers_failed
+    assert result.reviewers_failed == []
     assert result.specialist_findings_raw_count == 1
+    assert result.unsupported_findings_filtered == 1
     storage.close()
 
 
@@ -416,5 +471,6 @@ def test_pipeline_discards_lead_only_findings(
     ))
 
     assert result.findings == []
-    assert "lead" in result.reviewers_failed
+    assert result.reviewers_failed == []
+    assert result.unsupported_findings_filtered == 1
     storage.close()

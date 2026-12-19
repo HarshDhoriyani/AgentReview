@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Literal, overload
 
 from app.agents.prompts import PROMPT_VERSION
 from app.agents.bug_agent import review_bug
@@ -67,6 +68,7 @@ async def run_review(
     failed: list[str] = []
     usages: list[AgentUsage] = []
     specialist_findings_raw_count = 0
+    unsupported_findings_filtered = 0
     test_context, test_context_chunks = _build_test_review_context(chunks, files)
 
     def report_progress(stage: str) -> None:
@@ -75,7 +77,7 @@ async def run_review(
 
     async def run_chunk(
         chunk: ReviewChunk,
-    ) -> tuple[list[Finding], list[str], list[AgentUsage], int]:
+    ) -> tuple[list[Finding], list[str], list[AgentUsage], int, int]:
         chunk_input = (
             f"File path: {chunk.file_path}\n"
             f"Current-file line range: {chunk.line_start}-{chunk.line_end}\n"
@@ -117,6 +119,7 @@ async def run_review(
         failures: list[str] = []
         chunk_usages: list[AgentUsage] = []
         raw_count = 0
+        filtered_count = 0
         for (role, _), outcome in zip(calls, outcomes):
             if isinstance(outcome, BaseException):
                 failures.append(role)
@@ -131,22 +134,23 @@ async def run_review(
                 )
                 findings.extend(supported)
                 if rejected_count:
-                    failures.append(role)
-                    logger.warning(
+                    filtered_count += rejected_count
+                    logger.info(
                         "Discarded %d ungrounded findings from %s reviewer.",
                         rejected_count,
                         role,
                     )
                 chunk_usages.append(outcome.usage)
-        return findings, failures, chunk_usages, raw_count
+        return findings, failures, chunk_usages, raw_count, filtered_count
 
     report_progress("Running specialist reviewers")
     chunk_results = await asyncio.gather(*(run_chunk(chunk) for chunk in chunks))
-    for findings, failures, chunk_usages, raw_count in chunk_results:
+    for findings, failures, chunk_usages, raw_count, filtered_count in chunk_results:
         raw_findings.extend(findings)
         failed.extend(failures)
         usages.extend(chunk_usages)
         specialist_findings_raw_count += raw_count
+        unsupported_findings_filtered += filtered_count
     failed = sorted(set(failed))
 
     report_progress("Merging findings")
@@ -167,8 +171,8 @@ async def run_review(
         raw_findings,
     )
     if rejected_lead_count:
-        failed.append("lead")
-        logger.warning(
+        unsupported_findings_filtered += rejected_lead_count
+        logger.info(
             "Discarded %d lead findings not supported by specialist evidence.",
             rejected_lead_count,
         )
@@ -191,6 +195,7 @@ async def run_review(
         findings=merged,
         summary=summary,
         specialist_findings_raw_count=specialist_findings_raw_count,
+        unsupported_findings_filtered=unsupported_findings_filtered,
         models_used={
             "security": settings.specialist_model,
             "bug": settings.specialist_model,
@@ -300,7 +305,31 @@ def _requires_complete_file_context(finding: SpecialistFinding) -> bool:
     """Identify claims that cannot be established from a partial diff excerpt."""
 
     claim = f"{finding.title}\n{finding.explanation}".casefold()
-    return any(marker in claim for marker in _FILE_CONTEXT_CLAIM_MARKERS)
+    if any(marker in claim for marker in _FILE_CONTEXT_CLAIM_MARKERS):
+        return True
+
+    test_gap_markers = (
+        "missing test",
+        "missing tests",
+        "no test covers",
+        "no tests cover",
+        "no test for",
+        "no tests for",
+        "lacks test coverage",
+        "lacks coverage",
+        "not covered by a test",
+        "not covered by tests",
+        "not tested",
+        "untested",
+        "test coverage is missing",
+        "coverage is missing",
+        "missing edge-case coverage",
+        "missing edge case coverage",
+    )
+    return (
+        finding.category == "test"
+        and any(marker in claim for marker in test_gap_markers)
+    )
 
 
 def _quote_in_hunk(quote: str, hunk_text: str) -> bool:
@@ -338,9 +367,27 @@ def _retain_supported_lead_findings(
     return retained, rejected_count
 
 
+@overload
 def _total_metric(
     usages: list[AgentUsage],
-    metric_name: str,
+    metric_name: Literal["input_tokens", "output_tokens"],
+    *,
+    incomplete: bool,
+) -> int | None: ...
+
+
+@overload
+def _total_metric(
+    usages: list[AgentUsage],
+    metric_name: Literal["cost"],
+    *,
+    incomplete: bool,
+) -> float | None: ...
+
+
+def _total_metric(
+    usages: list[AgentUsage],
+    metric_name: Literal["input_tokens", "output_tokens", "cost"],
     *,
     incomplete: bool,
 ) -> int | float | None:
