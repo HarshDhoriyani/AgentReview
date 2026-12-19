@@ -7,6 +7,7 @@ A Python and Streamlit application that reviews GitHub pull requests or pasted u
 - Review a GitHub pull request or paste a unified diff.
 - Run specialist reviews for security issues, bugs, and test gaps.
 - Validate specialist evidence against changed diff hunks and provide changed test hunks as cross-file context.
+- Suppress unverifiable claims about missing tests when the unchanged repository test suite is not available, and show how many unsupported candidates were filtered.
 - View findings by severity, then accept or dismiss them.
 - Save review history and decisions in a local SQLite database.
 - Display model usage, estimated cost, reviewer failures, and review truncation when available.
