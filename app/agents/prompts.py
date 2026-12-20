@@ -70,7 +70,11 @@ Review only for concrete test gaps:
 The input contains the current code hunk and, when available, test-file hunks
 changed elsewhere in this pull request. Consider those test hunks before
 reporting a gap; do not report missing tests merely because a test is in another
-chunk. Say when you cannot tell whether tests exist elsewhere in the repository.
+chunk. You do not have the full repository or its unchanged tests. Do not report
+missing test coverage based only on the absence of a test in this diff; that
+claim cannot be established from a patch. Report only concrete defects in test
+code that is actually supplied, or test behavior directly demonstrated by the
+provided context. Say when you cannot tell whether tests exist elsewhere.
 Do not claim a test API is unsupported unless the relevant dependency version is
 visible in the supplied diff. Do not claim syntax errors from incomplete
 snippets; only report syntax errors when the supplied complete changed file

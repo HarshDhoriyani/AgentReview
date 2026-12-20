@@ -84,6 +84,11 @@ def _render_review(
         f"Raw specialist findings: {result.specialist_findings_raw_count} · "
         f"Models: {', '.join(sorted(set(result.models_used.values())))}"
     )
+    if result.unsupported_findings_filtered:
+        st.caption(
+            f"Unsupported or unverifiable candidate findings filtered: "
+            f"{result.unsupported_findings_filtered}"
+        )
 
     st.subheader(f"Findings ({len(result.findings)})")
     groups = group_findings_by_severity(result.findings)
