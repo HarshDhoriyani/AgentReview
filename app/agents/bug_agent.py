@@ -24,12 +24,14 @@ async def review_bug(
     model_name: str,
     api_key: str | None = None,
     *,
+    review_context: str = "",
     agent: Agent | None = None,
 ) -> SpecialistReview:
     """Review one diff chunk for bug findings."""
 
     reviewer = agent or create_bug_agent(model_name, api_key)
     response = await reviewer.arun(
+        f"<review_context>\n{review_context}\n</review_context>\n"
         f"<diff_data>\n{diff_text}\n</diff_data>",
         output_schema=SpecialistFindings,
     )

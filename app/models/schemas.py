@@ -87,6 +87,8 @@ class ReviewResult(BaseModel):
     summary: str
     specialist_findings_raw_count: int = Field(default=0, ge=0)
     unsupported_findings_filtered: int = Field(default=0, ge=0)
+    repository_context_files: list[str] = Field(default_factory=list)
+    repository_context_warnings: list[str] = Field(default_factory=list)
     models_used: dict[str, str] = Field(default_factory=dict)
     prompt_version: str
     tokens_in: int | None = Field(default=None, ge=0)

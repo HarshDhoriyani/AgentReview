@@ -66,6 +66,13 @@ def _render_review(
             "Some specialist reviewers failed: "
             + ", ".join(result.reviewers_failed)
         )
+    if result.repository_context_files:
+        st.caption(
+            "Complete changed-file context included: "
+            + ", ".join(result.repository_context_files)
+        )
+    for warning in result.repository_context_warnings:
+        st.warning(warning)
 
     metric_columns = st.columns(3)
     metric_columns[0].metric(
@@ -153,6 +160,7 @@ def _start_review(
     source_label: str,
     diff_text: str | None = None,
     pr_url: str | None = None,
+    include_file_context: bool = False,
     progress: Callable[[str], None],
 ) -> bool:
     settings = get_settings()
@@ -160,6 +168,8 @@ def _start_review(
 
     try:
         pr_title = source_label
+        repository_context: dict[str, str] = {}
+        repository_context_warnings: tuple[str, ...] = ()
         if pr_url:
             progress("Fetching pull request metadata and diff")
             pull_request = asyncio.run(
@@ -167,10 +177,13 @@ def _start_review(
                     pr_url,
                     token=settings.github_token,
                     max_diff_bytes=settings.max_diff_bytes,
+                    include_file_context=include_file_context,
                 )
             )
             diff_text = pull_request.diff
             pr_title = pull_request.title
+            repository_context = pull_request.file_contexts
+            repository_context_warnings = pull_request.context_warnings
 
         if not diff_text or not diff_text.strip():
             raise ValueError("The diff is empty.")
@@ -197,6 +210,8 @@ def _start_review(
                 pr_url=pr_url,
                 pr_title=pr_title,
                 source_label=source_label,
+                repository_context=repository_context,
+                repository_context_warnings=repository_context_warnings,
                 storage=storage,
                 progress_callback=progress,
             )
@@ -229,12 +244,23 @@ def main() -> None:
                 "GitHub pull request URL",
                 placeholder="https://github.com/owner/repository/pull/123",
             )
+            include_file_context = st.checkbox(
+                "Fetch full contents of changed text files",
+                value=False,
+                help=(
+                    "Optional. Fetches up to 8 changed files (16 KB each, "
+                    "64 KB total) from the PR head to verify context-dependent "
+                    "claims. This sends more code to the configured AI providers "
+                    "and may use more tokens."
+                ),
+            )
             submit_pr = st.form_submit_button("Run review")
         if submit_pr:
             with st.status("Preparing pull request review...", expanded=True) as status:
                 success = _start_review(
                     source_label="GitHub pull request",
                     pr_url=pr_url,
+                    include_file_context=include_file_context,
                     progress=lambda stage: status.update(label=stage),
                 )
                 status.update(

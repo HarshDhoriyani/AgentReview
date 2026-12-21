@@ -6,6 +6,7 @@ import pytest
 
 from app.ingestion.github_client import (
     GitHubClientError,
+    PullRequestData,
     fetch_pull_request,
     parse_pr_url,
 )
@@ -44,7 +45,7 @@ def test_fetch_uses_diff_media_type_and_returns_metadata() -> None:
             content=json.dumps({"title": "Fix bug"}).encode(),
         )
 
-    async def run() -> object:
+    async def run() -> PullRequestData:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await fetch_pull_request(
@@ -55,6 +56,121 @@ def test_fetch_uses_diff_media_type_and_returns_metadata() -> None:
     result = asyncio.run(run())
     assert result.title == "Fix bug"
     assert result.diff.startswith("diff --git")
+    assert result.file_contexts == {}
+
+
+def test_fetch_can_include_bounded_complete_changed_file_context() -> None:
+    seen_content_request = False
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal seen_content_request
+        if request.url.path.endswith("/pulls/123/files"):
+            return httpx.Response(
+                200,
+                json=[{"filename": "backend/routes/auth.js", "status": "modified"}],
+            )
+        if request.url.path.endswith("/contents/backend/routes/auth.js"):
+            seen_content_request = True
+            assert request.url.params["ref"] == "head-sha"
+            assert request.headers["accept"] == "application/vnd.github.raw"
+            return httpx.Response(200, content=b"const auth = true;\n")
+        if "application/vnd.github.diff" in request.headers["accept"]:
+            return httpx.Response(200, content=b"diff --git a/a.py b/a.py\n")
+        return httpx.Response(
+            200,
+            json={"title": "Fix bug", "head": {"sha": "head-sha"}},
+        )
+
+    async def run() -> PullRequestData:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await fetch_pull_request(
+                "https://github.com/owner/repo/pull/123",
+                include_file_context=True,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+    assert seen_content_request is True
+    assert result.file_contexts == {
+        "backend/routes/auth.js": "const auth = true;\n",
+    }
+    assert result.context_warnings == ()
+
+
+def test_fetch_skips_file_context_over_limit_without_truncating_it() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/123/files"):
+            return httpx.Response(
+                200,
+                json=[{"filename": "backend/routes/auth.js", "status": "modified"}],
+            )
+        if request.url.path.endswith("/contents/backend/routes/auth.js"):
+            return httpx.Response(200, content=b"x" * 11)
+        if "application/vnd.github.diff" in request.headers["accept"]:
+            return httpx.Response(200, content=b"diff --git a/a.py b/a.py\n")
+        return httpx.Response(
+            200,
+            json={"title": "Fix bug", "head": {"sha": "head-sha"}},
+        )
+
+    async def run() -> PullRequestData:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await fetch_pull_request(
+                "https://github.com/owner/repo/pull/123",
+                include_file_context=True,
+                max_file_context_bytes=10,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+    assert result.file_contexts == {}
+    assert result.context_warnings == (
+        "Skipped backend/routes/auth.js: full file exceeds the 10-byte context limit.",
+    )
+
+
+def test_fetch_context_skips_ineligible_files_and_warns_when_capped() -> None:
+    source_paths = [f"src/module_{index}.py" for index in range(9)]
+    changed_files = [
+        {"filename": "package-lock.json", "status": "modified"},
+        {"filename": "src/generated/output.py", "status": "modified"},
+        *({"filename": path, "status": "modified"} for path in source_paths),
+    ]
+    fetched_paths: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/123/files"):
+            return httpx.Response(200, json=changed_files)
+        if "/contents/" in request.url.path:
+            path = request.url.path.split("/contents/", 1)[1]
+            fetched_paths.append(path)
+            return httpx.Response(200, content=b"source = True\n")
+        if "application/vnd.github.diff" in request.headers["accept"]:
+            return httpx.Response(200, content=b"diff --git a/a.py b/a.py\n")
+        return httpx.Response(
+            200,
+            json={"title": "Fix bug", "head": {"sha": "head-sha"}},
+        )
+
+    async def run() -> PullRequestData:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await fetch_pull_request(
+                "https://github.com/owner/repo/pull/123",
+                include_file_context=True,
+                max_context_files=8,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+    assert fetched_paths == source_paths[:8]
+    assert len(result.file_contexts) == 8
+    assert result.context_warnings == (
+        "Additional eligible files were not fetched because the full-file "
+        "context limit is 8 changed files.",
+    )
 
 
 @pytest.mark.parametrize(

@@ -25,13 +25,14 @@ async def review_test(
     api_key: str | None = None,
     *,
     review_context: str = "",
+    file_context: str = "",
     agent: Agent | None = None,
 ) -> SpecialistReview:
     """Review one diff chunk with test changes from the full pull request."""
 
     reviewer = agent or create_test_agent(model_name, api_key)
     prompt = (
-        f"<review_context>\n{review_context}\n</review_context>\n"
+        f"<review_context>\n{review_context}\n{file_context}\n</review_context>\n"
         f"<diff_data>\n{diff_text}\n</diff_data>"
     )
     response = await reviewer.arun(
