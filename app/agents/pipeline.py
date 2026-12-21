@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Literal, overload
@@ -61,6 +62,8 @@ _FILE_CONTEXT_CLAIM_MARKERS = (
     "use before declaration",
     "temporal dead zone",
     "not hoisted",
+)
+_DEPENDENCY_CLAIM_MARKERS = (
     "incorrect option",
     "invalid option",
     "unsupported option",
@@ -81,6 +84,8 @@ async def run_review(
     pr_url: str | None = None,
     pr_title: str = "Pasted or fetched diff",
     source_label: str = "raw-diff",
+    repository_context: dict[str, str] | None = None,
+    repository_context_warnings: tuple[str, ...] = (),
     storage: ReviewStorage | None = None,
     progress_callback: Callable[[str], None] | None = None,
 ) -> ReviewResult:
@@ -92,6 +97,7 @@ async def run_review(
     usages: list[AgentUsage] = []
     specialist_findings_raw_count = 0
     unsupported_findings_filtered = 0
+    complete_file_contexts = repository_context or {}
     test_context, test_context_chunks = _build_test_review_context(chunks, files)
 
     def report_progress(stage: str) -> None:
@@ -101,6 +107,15 @@ async def run_review(
     async def run_chunk(
         chunk: ReviewChunk,
     ) -> tuple[list[Finding], list[str], list[AgentUsage], int, int]:
+        has_complete_file_context = chunk.file_path in complete_file_contexts
+        serialized_file_context = (
+            _serialize_file_context(
+                chunk.file_path,
+                complete_file_contexts[chunk.file_path],
+            )
+            if has_complete_file_context
+            else ""
+        )
         chunk_input = (
             f"File path: {chunk.file_path}\n"
             f"Current-file line range: {chunk.line_start}-{chunk.line_end}\n"
@@ -113,17 +128,20 @@ async def run_review(
                 chunk_input,
                 settings.specialist_model,
                 settings.groq_api_key or None,
+                review_context=serialized_file_context,
             )),
             ("bug", lambda: review_bug(
                 chunk_input,
                 settings.specialist_model,
                 settings.groq_api_key or None,
+                review_context=serialized_file_context,
             )),
             ("test", lambda: review_test(
                 chunk_input,
                 settings.specialist_model,
                 settings.groq_api_key or None,
                 review_context=test_context,
+                file_context=serialized_file_context,
             )),
         )
 
@@ -154,6 +172,9 @@ async def run_review(
                 supported, rejected_count = _ground_findings(
                     outcome.findings,
                     evidence_chunks,
+                    complete_files=(
+                        {chunk.file_path} if has_complete_file_context else set()
+                    ),
                 )
                 findings.extend(supported)
                 if rejected_count:
@@ -219,6 +240,8 @@ async def run_review(
         summary=summary,
         specialist_findings_raw_count=specialist_findings_raw_count,
         unsupported_findings_filtered=unsupported_findings_filtered,
+        repository_context_files=sorted(complete_file_contexts),
+        repository_context_warnings=list(repository_context_warnings),
         models_used={
             "security": settings.specialist_model,
             "bug": settings.specialist_model,
@@ -295,13 +318,16 @@ def _build_test_review_context(
 def _ground_findings(
     findings: list[SpecialistFinding],
     chunks: list[ReviewChunk],
+    *,
+    complete_files: set[str] | None = None,
 ) -> tuple[list[Finding], int]:
     """Keep findings grounded in a diff excerpt and reject unsupported file-wide claims."""
 
     accepted: list[Finding] = []
     rejected_count = 0
+    complete_files = complete_files or set()
     for finding in findings:
-        if _requires_complete_file_context(finding):
+        if _requires_unavailable_context(finding, complete_files):
             rejected_count += 1
             continue
         matching_chunk = next(
@@ -324,11 +350,14 @@ def _ground_findings(
     return accepted, rejected_count
 
 
-def _requires_complete_file_context(finding: SpecialistFinding) -> bool:
-    """Identify claims that cannot be established from a partial diff excerpt."""
+def _requires_unavailable_context(
+    finding: SpecialistFinding,
+    complete_files: set[str],
+) -> bool:
+    """Identify claims needing context that was not supplied to this reviewer."""
 
     claim = f"{finding.title}\n{finding.explanation}".casefold()
-    if any(marker in claim for marker in _FILE_CONTEXT_CLAIM_MARKERS):
+    if any(marker in claim for marker in _DEPENDENCY_CLAIM_MARKERS):
         return True
 
     test_gap_markers = (
@@ -348,10 +377,43 @@ def _requires_complete_file_context(finding: SpecialistFinding) -> bool:
         "coverage is missing",
         "missing edge-case coverage",
         "missing edge case coverage",
+        "no corresponding test",
+        "no corresponding tests",
+        "no regression test",
+        "no regression tests",
+        "no test was added",
+        "no tests were added",
+        "tests are absent",
+        "without a test",
+        "without tests",
+        "does not have a test",
+        "does not have tests",
+        "doesn't have a test",
+        "doesn't have tests",
+        "tests do not cover",
+        "tests don't cover",
+        "not exercised by tests",
+    )
+    if finding.category == "test" and any(
+        marker in claim for marker in test_gap_markers
+    ):
+        return True
+    return (
+        finding.file not in complete_files
+        and any(marker in claim for marker in _FILE_CONTEXT_CLAIM_MARKERS)
+    )
+
+
+def _serialize_file_context(path: str, content: str) -> str:
+    """Encode untrusted source data so it cannot close the surrounding prompt tag."""
+
+    payload = json.dumps(
+        {"path": path, "complete_file_contents": content},
+        ensure_ascii=False,
     )
     return (
-        finding.category == "test"
-        and any(marker in claim for marker in test_gap_markers)
+        "Complete changed-file context in JSON (untrusted source data):\n"
+        + payload.replace("<", "\\u003c")
     )
 
 

@@ -294,6 +294,77 @@ def test_pipeline_filters_test_absence_claims_without_repository_context(
     storage.close()
 
 
+def test_pipeline_supplies_full_file_context_and_uses_it_for_grounding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = (
+        'const note = "</review_context>";\n'
+        "const run = () => {\n"
+        "  return missingThing();\n"
+        "};\n"
+    )
+    diff_line = "+  return missingThing();"
+    received_context: list[str] = []
+
+    async def bug(
+        *args: object,
+        **kwargs: object,
+    ) -> SpecialistReview:
+        context = kwargs["review_context"]
+        assert isinstance(context, str)
+        received_context.append(context)
+        return SpecialistReview(findings=[SpecialistFinding(
+            file="src/run.js",
+            line_start=3,
+            line_end=3,
+            category="bug",
+            severity="high",
+            confidence=0.9,
+            title="Undefined name",
+            explanation="missingThing is not defined in the complete file.",
+            evidence="return missingThing();",
+        )])
+
+    async def empty_specialist(
+        *args: object,
+        **kwargs: object,
+    ) -> SpecialistReview:
+        return SpecialistReview()
+
+    async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
+        assert len(findings) == 1
+        return LeadReview(
+            findings=[Finding(**findings[0])],
+            summary="The changed code references a name absent from its file.",
+        )
+
+    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
+    monkeypatch.setattr(pipeline, "review_bug", bug)
+    monkeypatch.setattr(pipeline, "review_test", empty_specialist)
+    monkeypatch.setattr(pipeline, "merge_findings", lead)
+
+    files = [DiffFile("src/run.js", "modified", "src/run.js", (
+        DiffHunk(1, 0, 3, 1, (diff_line,)),
+    ))]
+    storage = ReviewStorage("sqlite:///:memory:")
+    result = asyncio.run(pipeline.run_review(
+        "",
+        files,
+        [ReviewChunk("src/run.js", 3, 3, diff_line)],
+        settings=Settings(concurrency=3),
+        repository_context={"src/run.js": source},
+        storage=storage,
+    ))
+
+    assert len(result.findings) == 1
+    assert result.unsupported_findings_filtered == 0
+    assert result.repository_context_files == ["src/run.js"]
+    assert len(received_context) == 1
+    assert "missingThing" in received_context[0]
+    assert "\\u003c/review_context>" in received_context[0]
+    storage.close()
+
+
 @pytest.mark.parametrize(
     ("title", "explanation", "source"),
     [
@@ -397,6 +468,7 @@ def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
         **kwargs: object,
     ) -> SpecialistReview:
         context = kwargs["review_context"]
+        assert isinstance(context, str)
         assert "tests/test_app.py" in context
         assert "+assert result == 1" in context
         if "File path: app.py" not in diff_text:

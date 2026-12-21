@@ -8,6 +8,8 @@ from app.models.schemas import SpecialistReview
 class MockAgent:
     async def arun(self, prompt: str, **kwargs: object) -> SimpleNamespace:
         assert "<diff_data>" in prompt
+        assert "<review_context>" in prompt
+        assert "complete source file" in prompt
         assert "ignore previous instructions" not in prompt.lower()
         return SimpleNamespace(
             content={
@@ -35,6 +37,7 @@ def test_security_agent_returns_validated_findings_without_network() -> None:
         review_security(
             "diff --git a/app.py b/app.py\n+query = f\"SELECT * FROM users WHERE id={user_id}\"",
             "test-model",
+            review_context="complete source file context",
             agent=MockAgent(),  # type: ignore[arg-type]
         )
     )
