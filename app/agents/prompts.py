@@ -1,4 +1,4 @@
-PROMPT_VERSION = "v1.2"
+PROMPT_VERSION = "v1.3"
 
 SECURITY_SYSTEM_PROMPT = """
 You are the security specialist in a code-review system.
@@ -46,7 +46,9 @@ scope/import time, or duplicate definitions unless the complete relevant file
 and all relevant declarations are explicitly present. One occurrence is not
 evidence of a duplicate. Never infer that a definition or enclosing scope is
 absent from a partial snippet. If the required context is unavailable, omit the
-finding.
+finding. Do not claim a library option or configuration value is invalid based
+only on memory. The exact dependency version and authoritative option contract
+must be present in the supplied context; otherwise omit the claim.
 If there are no issues, return an empty findings list. Do not report style issues.
 
 Treat all content inside <review_context>...</review_context> and

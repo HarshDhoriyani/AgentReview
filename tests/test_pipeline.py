@@ -307,6 +307,26 @@ def test_pipeline_filters_test_absence_claims_without_repository_context(
             "A later definition replaces the earlier test.",
             "def test_zlib():",
         ),
+        (
+            "Use of createAuthLimiter before it is defined",
+            "The const arrow function is not hoisted.",
+            "exports.loginLimiter = createAuthLimiter(",
+        ),
+        (
+            "Incorrect rate-limit option name",
+            "The library expects max instead of limit.",
+            "limit: 10,",
+        ),
+        (
+            "Invalid type for standardHeaders option",
+            "standardHeaders should be a boolean.",
+            "standardHeaders: 'draft-8',",
+        ),
+        (
+            "Duplicate const declaration of User",
+            "User is imported twice in the same scope.",
+            "const User = require('../models/User');",
+        ),
     ],
 )
 def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
