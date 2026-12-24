@@ -4,11 +4,10 @@ import pytest
 
 from app.agents import pipeline
 from app.config import Settings
-from app.ingestion.chunker import ReviewChunk
+from app.ingestion.chunker import NumberedLine, ReviewChunk
 from app.ingestion.diff_parser import DiffFile, DiffHunk
 from app.models.schemas import (
     AgentUsage,
-    Finding,
     LeadReview,
     SpecialistFinding,
     SpecialistReview,
@@ -16,60 +15,86 @@ from app.models.schemas import (
 from app.storage.db import ReviewStorage
 
 
+def make_chunk(path: str, start: int, end: int, text: str) -> ReviewChunk:
+    """Build a ReviewChunk from '+code', ' code', or '-code' lines."""
+
+    lines: list[NumberedLine] = []
+    number = start
+    for raw in text.splitlines():
+        if raw[:1] == "-":
+            lines.append(NumberedLine(None, "-", raw[1:]))
+            continue
+        sign = "+" if raw[:1] == "+" else " "
+        content = raw[1:] if raw[:1] in ("+", " ") else raw
+        lines.append(NumberedLine(number, sign, content))
+        number += 1
+    return ReviewChunk(
+        file_path=path,
+        line_start=start,
+        line_end=max(start, number - 1),
+        lines=tuple(lines),
+    )
+
+
+def _finding(**overrides: object) -> SpecialistFinding:
+    data: dict[str, object] = {
+        "file": "app.py",
+        "line_start": 1,
+        "line_end": 1,
+        "category": "security",
+        "severity": "high",
+        "confidence": 0.9,
+        "title": "SQL injection",
+        "explanation": "Unsafe query.",
+        "evidence": "danger()",
+    }
+    data.update(overrides)
+    return SpecialistFinding(**data)  # type: ignore[arg-type]
+
+
+async def _empty(*args: object, **kwargs: object) -> SpecialistReview:
+    return SpecialistReview()
+
+
+def _patch(monkeypatch, *, security=_empty, bug=_empty, test=_empty, lead=None) -> None:
+    monkeypatch.setattr(pipeline, "review_security", security)
+    monkeypatch.setattr(pipeline, "review_bug", bug)
+    monkeypatch.setattr(pipeline, "review_test", test)
+    if lead is not None:
+        monkeypatch.setattr(pipeline, "merge_findings", lead)
+
+
 def test_pipeline_continues_when_one_specialist_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     async def security(*args: object, **kwargs: object) -> SpecialistReview:
-        return SpecialistReview(findings=[SpecialistFinding(
-            file="app.py",
-            line_start=1,
-            line_end=1,
-            category="security",
-            severity="high",
-            confidence=0.9,
-            title="SQL injection",
-            explanation="Unsafe query.",
-            evidence="danger()",
-        )], usage=AgentUsage(input_tokens=100, output_tokens=20, cost=0.01))
+        return SpecialistReview(
+            findings=[_finding()],
+            usage=AgentUsage(input_tokens=100, output_tokens=20, cost=0.01),
+        )
 
     async def bug(*args: object, **kwargs: object) -> SpecialistReview:
         raise RuntimeError("temporarily unavailable")
 
     async def test(*args: object, **kwargs: object) -> SpecialistReview:
-        return SpecialistReview(usage=AgentUsage(
-            input_tokens=110,
-            output_tokens=10,
-            cost=0.02,
-        ))
+        return SpecialistReview(usage=AgentUsage(input_tokens=110, output_tokens=10, cost=0.02))
 
     async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
         assert findings and findings[0]["title"] == "SQL injection"
         return LeadReview(
-            findings=[Finding(**findings[0])],
+            keep_ids=[0],
             summary="One issue found.",
             usage=AgentUsage(input_tokens=200, output_tokens=40, cost=0.03),
         )
 
-    monkeypatch.setattr(pipeline, "review_security", security)
-    monkeypatch.setattr(pipeline, "review_bug", bug)
-    monkeypatch.setattr(pipeline, "review_test", test)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
+    _patch(monkeypatch, security=security, bug=bug, test=test, lead=lead)
 
-    files = [DiffFile("app.py", "modified", "app.py", (
-        DiffHunk(1, 1, 1, 1, ("+danger()",)),
-    ))]
-    chunk = ReviewChunk("app.py", 1, 1, "+danger()")
-    settings = Settings(
-        groq_api_key="test",
-        google_api_key="test",
-        concurrency=2,
-    )
+    files = [DiffFile("app.py", "modified", "app.py", (DiffHunk(1, 1, 1, 1, ("+danger()",)),))]
     storage = ReviewStorage("sqlite:///:memory:")
-
     progress: list[str] = []
     result = asyncio.run(pipeline.run_review(
         "+danger()",
         files,
-        [chunk],
-        settings=settings,
+        [make_chunk("app.py", 1, 1, "+danger()")],
+        settings=Settings(groq_api_key="test", google_api_key="test", concurrency=2),
         storage=storage,
         progress_callback=progress.append,
     ))
@@ -78,7 +103,8 @@ def test_pipeline_continues_when_one_specialist_fails(monkeypatch: pytest.Monkey
     assert result.reviewers_failed == ["bug"]
     assert result.unsupported_findings_filtered == 0
     assert result.review_id is not None
-    assert storage.get_review(result.review_id).result == result
+    assert storage.get_review(result.review_id).result == result  # type: ignore[union-attr]
+    # A failed reviewer makes token totals incomplete, so they are not reported.
     assert result.tokens_in is None
     assert result.estimated_cost is None
     assert "Merging findings" in progress
@@ -87,39 +113,24 @@ def test_pipeline_continues_when_one_specialist_fails(monkeypatch: pytest.Monkey
 
 def test_pipeline_sums_metrics_when_all_calls_succeed(monkeypatch: pytest.MonkeyPatch) -> None:
     async def specialist(*args: object, **kwargs: object) -> SpecialistReview:
-        return SpecialistReview(usage=AgentUsage(
-            input_tokens=10,
-            output_tokens=5,
-            cost=0.1,
-        ))
+        return SpecialistReview(usage=AgentUsage(input_tokens=10, output_tokens=5, cost=0.1))
 
-    async def lead(*args: object, **kwargs: object) -> LeadReview:
-        return LeadReview(
-            findings=[],
-            summary="No findings.",
-            usage=AgentUsage(input_tokens=20, output_tokens=10, cost=0.2),
-        )
+    _patch(monkeypatch, security=specialist, bug=specialist, test=specialist)
 
-    monkeypatch.setattr(pipeline, "review_security", specialist)
-    monkeypatch.setattr(pipeline, "review_bug", specialist)
-    monkeypatch.setattr(pipeline, "review_test", specialist)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
-
-    files = [DiffFile("app.py", "modified", "app.py", (
-        DiffHunk(1, 1, 1, 1, ("+code",)),
-    ))]
+    files = [DiffFile("app.py", "modified", "app.py", (DiffHunk(1, 1, 1, 1, ("+code",)),))]
     storage = ReviewStorage("sqlite:///:memory:")
     result = asyncio.run(pipeline.run_review(
         "+code",
         files,
-        [ReviewChunk("app.py", 1, 1, "+code")],
+        [make_chunk("app.py", 1, 1, "+code")],
         settings=Settings(concurrency=3),
         storage=storage,
     ))
 
-    assert result.tokens_in == 50
-    assert result.tokens_out == 25
-    assert result.estimated_cost == pytest.approx(0.5)
+    # No candidates, so the lead is never called. Only the three specialists count.
+    assert result.tokens_in == 30
+    assert result.tokens_out == 15
+    assert result.estimated_cost == pytest.approx(0.3)
     storage.close()
 
 
@@ -128,27 +139,36 @@ def test_pipeline_retries_lead_after_transient_gemini_error(
 ) -> None:
     attempts = 0
 
+    async def bug(*args: object, **kwargs: object) -> SpecialistReview:
+        return SpecialistReview(findings=[_finding(
+            file="app.py",
+            category="bug",
+            severity="low",
+            title="Off by one",
+            explanation="Loop bound is wrong.",
+            evidence="range(len(items) + 1)",
+        )])
+
     async def lead(*args: object, **kwargs: object) -> LeadReview:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
             raise RuntimeError("503 UNAVAILABLE: high demand")
-        return LeadReview(findings=[], summary="No findings.")
+        return LeadReview(keep_ids=[0], summary="One issue.")
 
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
+    _patch(monkeypatch, bug=bug, lead=lead)
     storage = ReviewStorage("sqlite:///:memory:")
-    files = [DiffFile("app.py", "modified", "app.py", ())]
 
     result = asyncio.run(pipeline.run_review(
         "",
-        files,
-        [],
+        [DiffFile("app.py", "modified", "app.py", ())],
+        [make_chunk("app.py", 1, 1, "+for i in range(len(items) + 1):")],
         settings=Settings(google_api_key="test", lead_model="test-model"),
         storage=storage,
     ))
 
     assert attempts == 2
-    assert result.summary == "No findings."
+    assert len(result.findings) == 1
     storage.close()
 
 
@@ -166,19 +186,10 @@ def test_pipeline_concurrency_limits_each_specialist_call(
         active_calls -= 1
         return SpecialistReview()
 
-    async def lead(*args: object, **kwargs: object) -> LeadReview:
-        return LeadReview(findings=[], summary="No findings.")
-
-    monkeypatch.setattr(pipeline, "review_security", specialist)
-    monkeypatch.setattr(pipeline, "review_bug", specialist)
-    monkeypatch.setattr(pipeline, "review_test", specialist)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
+    _patch(monkeypatch, security=specialist, bug=specialist, test=specialist)
 
     files = [DiffFile("app.py", "modified", "app.py", ())]
-    chunks = [
-        ReviewChunk("app.py", index, index, f"+line {index}")
-        for index in range(1, 4)
-    ]
+    chunks = [make_chunk("app.py", index, index, f"+line {index}") for index in range(1, 4)]
     storage = ReviewStorage("sqlite:///:memory:")
     asyncio.run(pipeline.run_review(
         "",
@@ -196,41 +207,21 @@ def test_pipeline_rejects_findings_without_matching_diff_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def security(*args: object, **kwargs: object) -> SpecialistReview:
-        return SpecialistReview(findings=[SpecialistFinding(
+        return SpecialistReview(findings=[_finding(
             file="other.py",
-            line_start=1,
-            line_end=1,
-            category="security",
-            severity="high",
-            confidence=0.9,
             title="Invented issue",
             explanation="Not present in the changed code.",
             evidence="not in diff",
         )])
 
-    async def empty_specialist(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
-        return SpecialistReview()
+    _patch(monkeypatch, security=security)
 
-    async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
-        assert findings == []
-        return LeadReview(findings=[], summary="No supported findings.")
-
-    monkeypatch.setattr(pipeline, "review_security", security)
-    monkeypatch.setattr(pipeline, "review_bug", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_test", empty_specialist)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
-
-    files = [DiffFile("app.py", "modified", "app.py", (
-        DiffHunk(1, 1, 1, 1, ("+danger()",)),
-    ))]
+    files = [DiffFile("app.py", "modified", "app.py", (DiffHunk(1, 1, 1, 1, ("+danger()",)),))]
     storage = ReviewStorage("sqlite:///:memory:")
     result = asyncio.run(pipeline.run_review(
         "+danger()",
         files,
-        [ReviewChunk("app.py", 1, 1, "+danger()")],
+        [make_chunk("app.py", 1, 1, "+danger()")],
         settings=Settings(concurrency=3),
         storage=storage,
     ))
@@ -242,48 +233,27 @@ def test_pipeline_rejects_findings_without_matching_diff_evidence(
     storage.close()
 
 
-def test_pipeline_filters_test_absence_claims_without_repository_context(
+def test_pipeline_rejects_file_scoped_claim_without_full_file_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def test(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
-        return SpecialistReview(findings=[SpecialistFinding(
-            file="app.py",
-            line_start=1,
-            line_end=1,
+    async def test(*args: object, **kwargs: object) -> SpecialistReview:
+        return SpecialistReview(findings=[_finding(
             category="test",
             severity="medium",
-            confidence=0.9,
             title="Missing test coverage for changed behavior",
             explanation="No test covers the new branch.",
             evidence="if enabled:",
+            needs_full_file=True,
         )])
 
-    async def empty_specialist(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
-        return SpecialistReview()
+    _patch(monkeypatch, test=test)
 
-    async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
-        assert findings == []
-        return LeadReview(findings=[], summary="No supported findings.")
-
-    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_bug", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_test", test)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
-
-    files = [DiffFile("app.py", "modified", "app.py", (
-        DiffHunk(1, 1, 1, 1, ("+if enabled:",)),
-    ))]
+    files = [DiffFile("app.py", "modified", "app.py", (DiffHunk(1, 1, 1, 1, ("+if enabled:",)),))]
     storage = ReviewStorage("sqlite:///:memory:")
     result = asyncio.run(pipeline.run_review(
         "",
         files,
-        [ReviewChunk("app.py", 1, 1, "+if enabled:")],
+        [make_chunk("app.py", 1, 1, "+if enabled:")],
         settings=Settings(concurrency=3),
         storage=storage,
     ))
@@ -306,51 +276,33 @@ def test_pipeline_supplies_full_file_context_and_uses_it_for_grounding(
     diff_line = "+  return missingThing();"
     received_context: list[str] = []
 
-    async def bug(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
+    async def bug(*args: object, **kwargs: object) -> SpecialistReview:
         context = kwargs["review_context"]
         assert isinstance(context, str)
         received_context.append(context)
-        return SpecialistReview(findings=[SpecialistFinding(
+        return SpecialistReview(findings=[_finding(
             file="src/run.js",
             line_start=3,
             line_end=3,
             category="bug",
-            severity="high",
-            confidence=0.9,
             title="Undefined name",
             explanation="missingThing is not defined in the complete file.",
             evidence="return missingThing();",
+            needs_full_file=True,
         )])
-
-    async def empty_specialist(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
-        return SpecialistReview()
 
     async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
         assert len(findings) == 1
-        return LeadReview(
-            findings=[Finding(**findings[0])],
-            summary="The changed code references a name absent from its file.",
-        )
+        return LeadReview(keep_ids=[0], summary="The changed code references an absent name.")
 
-    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_bug", bug)
-    monkeypatch.setattr(pipeline, "review_test", empty_specialist)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
+    _patch(monkeypatch, bug=bug, lead=lead)
 
-    files = [DiffFile("src/run.js", "modified", "src/run.js", (
-        DiffHunk(1, 0, 3, 1, (diff_line,)),
-    ))]
+    files = [DiffFile("src/run.js", "modified", "src/run.js", (DiffHunk(1, 0, 3, 1, (diff_line,)),))]
     storage = ReviewStorage("sqlite:///:memory:")
     result = asyncio.run(pipeline.run_review(
         "",
         files,
-        [ReviewChunk("src/run.js", 3, 3, diff_line)],
+        [make_chunk("src/run.js", 3, 3, diff_line)],
         settings=Settings(concurrency=3),
         repository_context={"src/run.js": source},
         storage=storage,
@@ -407,32 +359,17 @@ def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
     source: str,
 ) -> None:
     async def bug(*args: object, **kwargs: object) -> SpecialistReview:
-        return SpecialistReview(findings=[SpecialistFinding(
+        return SpecialistReview(findings=[_finding(
             file="tests/test_decoders.py",
-            line_start=1,
-            line_end=1,
             category="bug",
-            severity="high",
-            confidence=1.0,
             title=title,
             explanation=explanation,
             evidence=source,
+            confidence=1.0,
+            needs_full_file=True,
         )])
 
-    async def empty_specialist(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
-        return SpecialistReview()
-
-    async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
-        assert findings == []
-        return LeadReview(findings=[], summary="No supported findings.")
-
-    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_bug", bug)
-    monkeypatch.setattr(pipeline, "review_test", empty_specialist)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
+    _patch(monkeypatch, bug=bug)
 
     files = [DiffFile("tests/test_decoders.py", "modified", "tests/test_decoders.py", (
         DiffHunk(1, 1, 1, 1, (f"+{source}",)),
@@ -441,7 +378,7 @@ def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
     result = asyncio.run(pipeline.run_review(
         "",
         files,
-        [ReviewChunk("tests/test_decoders.py", 1, 1, f"+{source}")],
+        [make_chunk("tests/test_decoders.py", 1, 1, f"+{source}")],
         settings=Settings(concurrency=3),
         storage=storage,
     ))
@@ -456,27 +393,15 @@ def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
 def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def empty_specialist(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
-        return SpecialistReview()
-
-    async def test(
-        diff_text: str,
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
+    async def test(diff_text: str, *args: object, **kwargs: object) -> SpecialistReview:
         context = kwargs["review_context"]
         assert isinstance(context, str)
         assert "tests/test_app.py" in context
         assert "+assert result == 1" in context
         if "File path: app.py" not in diff_text:
             return SpecialistReview()
-        return SpecialistReview(findings=[SpecialistFinding(
+        return SpecialistReview(findings=[_finding(
             file="tests/test_app.py",
-            line_start=1,
-            line_end=1,
             category="test",
             severity="medium",
             confidence=0.8,
@@ -486,29 +411,21 @@ def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
         )])
 
     async def lead(findings: list[dict], *args: object, **kwargs: object) -> LeadReview:
-        assert any(item["file"] == "tests/test_app.py" for item in findings)
-        candidate = next(item for item in findings if item["file"] == "tests/test_app.py")
-        return LeadReview(
-            findings=[Finding(**candidate)],
-            summary="The changed test assertion is supported by its diff.",
-        )
+        ids = [item["id"] for item in findings if item["file"] == "tests/test_app.py"]
+        assert ids
+        return LeadReview(keep_ids=ids, summary="The changed test assertion is supported by its diff.")
 
-    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_bug", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_test", test)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
+    _patch(monkeypatch, test=test, lead=lead)
 
     files = [
-        DiffFile("app.py", "modified", "app.py", (
-            DiffHunk(1, 1, 1, 1, ("+return 2",)),
-        )),
+        DiffFile("app.py", "modified", "app.py", (DiffHunk(1, 1, 1, 1, ("+return 2",)),)),
         DiffFile("tests/test_app.py", "modified", "tests/test_app.py", (
             DiffHunk(1, 1, 1, 1, ("+assert result == 1",)),
         )),
     ]
     chunks = [
-        ReviewChunk("app.py", 1, 1, "+return 2"),
-        ReviewChunk("tests/test_app.py", 1, 1, "+assert result == 1"),
+        make_chunk("app.py", 1, 1, "+return 2"),
+        make_chunk("tests/test_app.py", 1, 1, "+assert result == 1"),
     ]
     storage = ReviewStorage("sqlite:///:memory:")
     result = asyncio.run(pipeline.run_review(
@@ -524,45 +441,28 @@ def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
     storage.close()
 
 
-def test_pipeline_discards_lead_only_findings(
+def test_pipeline_ignores_lead_ids_that_were_not_candidates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def empty_specialist(
-        *args: object,
-        **kwargs: object,
-    ) -> SpecialistReview:
-        return SpecialistReview()
+    async def security(*args: object, **kwargs: object) -> SpecialistReview:
+        return SpecialistReview(findings=[_finding()])
 
     async def lead(*args: object, **kwargs: object) -> LeadReview:
-        return LeadReview(
-            findings=[Finding(
-                file="app.py",
-                line_start=1,
-                line_end=1,
-                category="bug",
-                severity="high",
-                confidence=0.9,
-                title="Lead hallucination",
-                explanation="No specialist found this issue.",
-            )],
-            summary="Unsupported issue.",
-        )
+        # id 99 does not exist; the lead must not be able to add findings this way.
+        return LeadReview(keep_ids=[0, 99], summary="One issue.")
 
-    monkeypatch.setattr(pipeline, "review_security", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_bug", empty_specialist)
-    monkeypatch.setattr(pipeline, "review_test", empty_specialist)
-    monkeypatch.setattr(pipeline, "merge_findings", lead)
+    _patch(monkeypatch, security=security, lead=lead)
 
+    files = [DiffFile("app.py", "modified", "app.py", (DiffHunk(1, 1, 1, 1, ("+danger()",)),))]
     storage = ReviewStorage("sqlite:///:memory:")
     result = asyncio.run(pipeline.run_review(
-        "",
-        [DiffFile("app.py", "modified", "app.py", ())],
-        [],
+        "+danger()",
+        files,
+        [make_chunk("app.py", 1, 1, "+danger()")],
         settings=Settings(concurrency=3),
         storage=storage,
     ))
 
-    assert result.findings == []
-    assert result.reviewers_failed == []
-    assert result.unsupported_findings_filtered == 1
+    assert len(result.findings) == 1
+    assert result.findings[0].title == "SQL injection"
     storage.close()

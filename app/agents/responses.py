@@ -38,7 +38,7 @@ def parse_lead_response(response: Any) -> LeadReview:
     else:
         raise ValueError("Lead agent returned invalid structured output")
     return LeadReview(
-        findings=structured.findings,
+        keep_ids=structured.keep_ids,
         summary=structured.summary,
         usage=usage_from_response(response),
     )
