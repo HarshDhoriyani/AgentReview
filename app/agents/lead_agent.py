@@ -28,13 +28,13 @@ async def merge_findings(
     *,
     agent: Agent | None = None,
 ) -> LeadReview:
-    """Deduplicate and summarize specialist findings without reviewing code."""
+    """Choose which candidate ids to keep and summarize them. Never reviews code."""
 
     reviewer = agent or create_lead_agent(model_name, api_key)
     payload = {
         "pr_title": pr_title,
         "file_list": file_list,
-        "specialist_findings": findings,
+        "candidates": findings,
     }
     response = await reviewer.arun(
         str(payload),

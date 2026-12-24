@@ -30,9 +30,12 @@ class Finding(BaseModel):
 
 
 class SpecialistFinding(Finding):
-    """A specialist finding with a verbatim code quote for grounding."""
+    """A specialist claim. evidence must be a substring of one changed line."""
 
     evidence: str = Field(min_length=1, max_length=500)
+    # True when the claim depends on code outside the shown lines
+    # (declarations, scope, duplicates, undefined names).
+    needs_full_file: bool = False
 
 
 class SpecialistFindings(BaseModel):
@@ -44,11 +47,11 @@ class SpecialistFindings(BaseModel):
 
 
 class LeadMerge(BaseModel):
-    """Lead-agent output for deduplicated, ranked findings."""
+    """Lead output: ids of candidate findings to keep, plus a summary."""
 
     model_config = ConfigDict(extra="forbid")
 
-    findings: list[Finding] = Field(default_factory=list)
+    keep_ids: list[int] = Field(default_factory=list)
     summary: str = Field(max_length=2500)
 
 
@@ -70,7 +73,7 @@ class SpecialistReview(BaseModel):
 class LeadReview(BaseModel):
     """Validated lead-agent merge and provider usage."""
 
-    findings: list[Finding] = Field(default_factory=list)
+    keep_ids: list[int] = Field(default_factory=list)
     summary: str = Field(max_length=2500)
     usage: AgentUsage = Field(default_factory=AgentUsage)
 
