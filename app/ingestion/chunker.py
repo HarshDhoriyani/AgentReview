@@ -1,16 +1,59 @@
 from dataclasses import dataclass
 
-from app.ingestion.diff_parser import DiffFile
+from app.ingestion.diff_parser import DiffFile, DiffHunk
+
+
+@dataclass(frozen=True)
+class NumberedLine:
+    """One diff line. number is the new-file line number, None for removed lines."""
+
+    number: int | None
+    sign: str  # "+", "-", or " "
+    content: str
 
 
 @dataclass(frozen=True)
 class ReviewChunk:
-    """A bounded review unit with current-file line coordinates."""
+    """A bounded review unit. Every line knows its current-file line number."""
 
     file_path: str
     line_start: int
     line_end: int
-    text: str
+    lines: tuple[NumberedLine, ...]
+
+    @property
+    def text(self) -> str:
+        return render_lines(self.lines)
+
+
+def annotate_hunk(hunk: DiffHunk) -> list[NumberedLine]:
+    """Assign new-file line numbers to each diff line."""
+
+    number = hunk.new_start
+    result: list[NumberedLine] = []
+    for raw in hunk.lines:
+        if raw.startswith("\\"):  # "\ No newline at end of file"
+            continue
+        if raw[:1] in ("+", "-", " "):
+            sign, content = raw[0], raw[1:]
+        else:
+            sign, content = " ", raw
+        if sign == "-":
+            result.append(NumberedLine(None, "-", content))
+        else:
+            result.append(NumberedLine(number, sign, content))
+            number += 1
+    return result
+
+
+def render_lines(lines: tuple[NumberedLine, ...] | list[NumberedLine]) -> str:
+    """Render as '<line number> <sign><code>'. Removed lines have a blank number."""
+
+    rows = []
+    for line in lines:
+        label = f"{line.number:>6}" if line.number is not None else " " * 6
+        rows.append(f"{label} {line.sign}{line.content}")
+    return "\n".join(rows)
 
 
 def chunk_diff(
@@ -18,67 +61,45 @@ def chunk_diff(
     *,
     char_budget: int = 12000,
     max_chunks: int = 40,
-    context_lines: int = 3,
 ) -> tuple[list[ReviewChunk], bool]:
-    """Chunk files and hunks within a character budget, prioritizing source files."""
+    """Split hunks into size-bounded chunks, source files first."""
 
     ordered = sorted(files, key=lambda item: _priority(item.path))
     chunks: list[ReviewChunk] = []
-
     for diff_file in ordered:
         for hunk in diff_file.hunks:
-            hunk_lines = list(hunk.lines)
-            for piece in _split_hunk_lines(hunk_lines, char_budget):
-                if not piece:
-                    continue
-                line_start = hunk.new_start
-                line_end = hunk.new_start + max(hunk.new_count - 1, 0)
-                text = "\n".join(_with_context(piece, context_lines))
-                chunks.append(
-                    ReviewChunk(
-                        file_path=diff_file.path,
-                        line_start=line_start,
-                        line_end=line_end,
-                        text=text,
-                    )
-                )
-
-    truncated = len(chunks) > max_chunks
-    return chunks[:max_chunks], truncated
+            for piece in _split(annotate_hunk(hunk), char_budget):
+                chunks.append(_make_chunk(diff_file.path, hunk, piece))
+    return chunks[:max_chunks], len(chunks) > max_chunks
 
 
-def _split_hunk_lines(lines: list[str], char_budget: int) -> list[list[str]]:
-    if char_budget < 1:
-        return []
+def _make_chunk(path: str, hunk: DiffHunk, piece: list[NumberedLine]) -> ReviewChunk:
+    numbered = [line.number for line in piece if line.number is not None]
+    if numbered:
+        start, end = numbered[0], numbered[-1]
+    else:  # deletion-only piece: anchor to where the hunk sits
+        start = end = hunk.new_start
+    return ReviewChunk(file_path=path, line_start=start, line_end=end, lines=tuple(piece))
 
-    pieces: list[list[str]] = []
-    current: list[str] = []
-    current_size = 0
 
+def _split(lines: list[NumberedLine], budget: int) -> list[list[NumberedLine]]:
+    pieces: list[list[NumberedLine]] = []
+    current: list[NumberedLine] = []
+    size = 0
     for line in lines:
-        line_size = len(line) + 1
-        if current and current_size + line_size > char_budget:
+        cost = len(line.content) + 12
+        if current and size + cost > budget:
             pieces.append(current)
-            current = []
-            current_size = 0
+            current, size = [], 0
         current.append(line)
-        current_size += line_size
-
+        size += cost
     if current:
         pieces.append(current)
     return pieces
 
 
-def _with_context(lines: list[str], context_lines: int) -> list[str]:
-    if context_lines <= 0:
-        return lines
-    start = max(0, len(lines) - context_lines)
-    return lines[max(0, start - context_lines):] + lines
-
-
 def _priority(path: str) -> int:
-    lower = path.lower()
-    name = lower.rsplit("/", 1)[-1]
+    name = path.lower().rsplit("/", 1)[-1]
     if is_test_path(path):
         return 2
     if name.endswith((".md", ".rst", ".txt", ".json", ".yaml", ".yml")):
@@ -87,8 +108,6 @@ def _priority(path: str) -> int:
 
 
 def is_test_path(path: str) -> bool:
-    """Return whether a path conventionally identifies a test file."""
-
     lower = path.lower()
     name = lower.rsplit("/", 1)[-1]
     return (
@@ -97,12 +116,7 @@ def is_test_path(path: str) -> bool:
         or "/__tests__/" in lower
         or name.startswith("test_")
         or name.endswith((
-            "_test.py",
-            ".test.js",
-            ".test.ts",
-            ".test.tsx",
-            ".spec.js",
-            ".spec.ts",
-            ".spec.tsx",
+            "_test.py", ".test.js", ".test.ts", ".test.tsx",
+            ".spec.js", ".spec.ts", ".spec.tsx",
         ))
     )
