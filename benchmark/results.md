@@ -1,6 +1,6 @@
 # Benchmark results
 
-Reviewer: AgentReview `9fc5157` (branch `benchmark/results`) 
+Reviewer: AgentReview `49f286f` (branch `benchmark/results`) 
 
 Benchmark repo: `HarshDhoriyani/code-review-benchmark`
 
