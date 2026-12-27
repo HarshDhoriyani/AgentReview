@@ -47,12 +47,12 @@ Optional application settings and their defaults:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `SPECIALIST_MODEL` | `llama-3.3-70b-versatile` | Groq model used by specialist reviewers |
-| `LEAD_MODEL` | `gemini-2.5-flash` | Google model used by the lead reviewer |
+| `SPECIALIST_MODEL` | `openai/gpt-oss-120b` | Groq model used by specialist reviewers |
+| `LEAD_MODEL` | `gemini-3.1-flash-lite` | Google model used by the lead reviewer |
 | `MAX_DIFF_BYTES` | `512000` | Maximum pull request diff size |
 | `MAX_CHUNKS` | `40` | Maximum number of review chunks |
 | `CHUNK_CHAR_BUDGET` | `12000` | Character budget for each diff chunk |
-| `CONCURRENCY` | `5` | Maximum concurrent model calls |
+| `CONCURRENCY` | `1` | Maximum concurrent model calls |
 | `DATABASE_URL` | `sqlite:///reviews.db` | SQLite database URL for review history |
 | `LOG_LEVEL` | `INFO` | Application log level |
 
