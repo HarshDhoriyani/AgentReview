@@ -1,10 +1,10 @@
 # Benchmark results
 
-Reviewer: AgentReview `49f286f` (branch `benchmark/results`) 
+Reviewer: AgentReview `3183836` (branch `benchmark/results`)
 
 Benchmark repo: `HarshDhoriyani/code-review-benchmark`
 
-Answer key: `the "Planted issues" table below`
+Answer key: the "Planted issues" table below
 
 ## Configuration
 
@@ -25,7 +25,7 @@ Metrics:
 - False positives = reported findings that match no planted issue
 - Filtered = candidates removed by grounding or the lead step
 
-Scoring rule: a generic best-practice claim, such as "missing authorization check," that isn't caused by a change in the diff counts as a false positive.
+Scoring rule: a generic best-practice claim (authorization, input validation, tests, resource handling) that isn't caused by a change in the diff counts as a false positive. A claim about a shared-state design choice counts as borderline and is marked as such.
 
 ## Planted issues (answer key)
 
@@ -35,6 +35,11 @@ Scoring rule: a generic best-practice claim, such as "missing authorization chec
 | off-by-one-first-k | buggy-feature | app.py | 14 | bug | Off-by-one in first_k_scores |
 | last-n-zero-no-test | buggy-feature | app.py | 18 | test | last_n changed for n == 0, no test |
 | (none) | clean-feature | — | — | — | No planted issues |
+| off-by-one-paginate | buggy-inventory | inventory.py | 19 | bug | Page includes one extra item |
+| inverted-stock-check | buggy-inventory | inventory.py | 27 | bug | Comparison inverted, allows overdraw |
+| mutable-default-tags | buggy-inventory | inventory.py | 32–34 | bug | Shared default list |
+| sql-injection-search | buggy-inventory | inventory.py | 45 | security | f-string query in search_by_name |
+| (none) | clean-inventory | — | — | — | No planted issues |
 
 ## Summary
 
@@ -46,11 +51,19 @@ Scoring rule: a generic best-practice claim, such as "missing authorization chec
 | clean-feature (PR #2) | 1 | 0 | 0 | 0 | 0 | 0 | none |
 | clean-feature (PR #2) | 2 | 0 | 0 | 1 | 1 | 0 | none |
 | clean-feature (PR #2) | 3 | 0 | 0 | 0 | 0 | 0 | none |
+| buggy-inventory | 1 | 4 | 4 | 4 | 0 | 5 | none |
+| buggy-inventory | 2 | 4 | 4 | 4 | 0 | 5 | none |
+| buggy-inventory | 3 | 4 | 4 | 4 | 0 | 7 | none |
+| clean-inventory | 1 | 0 | 0 | 3 | 3 | 0 | none |
+| clean-inventory | 2 | 0 | 0 | 1 | 1 (borderline) | 5 | none |
+| clean-inventory | 3 | 0 | 0 | 0 | 0 | 0 | none |
 
 Totals:
 - buggy-feature: recall 3/3 in every run. Precision 75%, 75%, 100%.
-- clean-feature: 1 false positive across 4 runs (run 3).
-- The single recurring false positive is the generic "missing authorization check" claim. It appeared in buggy runs 1 and 2 and in clean run 3.
+- clean-feature: 1 false positive across 3 runs (run 2).
+- buggy-inventory: recall 4/4 in every run. Precision 100% in every run.
+- clean-inventory: 4 false positives across 3 runs. Two of the three runs had at least one.
+- The false positives are generic advice across all cases: authorization, input validation, tests, and resource handling.
 
 ## Run details
 
@@ -129,15 +142,31 @@ Reported findings: 0
 
 Result: correct.
 
+### buggy-inventory, runs 1–3
+
+Run 1: Date `2026-12-27`, input 5,634, output 2,901, raw 9, filtered 5. Hits: all four planted issues (45, 27, 19, 32–34).
+
+Run 2: Date `2026-12-27`, input 7,285, output 2,881, raw 9, filtered 5. Hits: all four planted issues (45, 27, 19, 32–34).
+
+Run 3: Date `2026-12-27`, input 6,111, output 3,245, raw 11, filtered 7. Hits: all four planted issues (27, 45, 19, 32–34).
+
+### clean-inventory, runs 1–3
+
+Run 1: Date `2026-12-27`, input 5,225, output 1,706, raw 3. False positives: cursor not explicitly closed in `search_by_name` (44); no tests added for new functions (14); no validation of `term` in `search_by_name` (46).
+
+Run 2: Date `2026-12-27`, input 7,086, output 2,718, raw 6, filtered 5. Borderline false positive: `make_item` may share the caller's `tags` list (34).
+
+Run 3: Date `2026-12-27`, input 4,608, output 1,182, raw 0. No findings.
+
 ## Earlier runs (not counted)
 
-- buggy-feature runs A and B: reported wrong line numbers (for example, the SQL injection at `app.py:14-15`). These were run against a stale Streamlit server. Excluded from the summary.
+- buggy-feature runs A and B: reported wrong line numbers (for example, the SQL injection at `app.py:14-15`). These were run against a stale Streamlit server. Excluded.
 - buggy-feature run C: aborted by a Gemini 503 error. Excluded.
 
 ## Notes
 
-- Repeat each case at least 3 times and report the range. Current counts: buggy-feature 3 runs, clean-feature 3 runs.
-- The off-by-one was missed in one earlier run that used a stale server. All valid runs found it.
+- Every case has at least three runs. Report recall and precision as ranges when you summarize.
 - Restart Streamlit before every benchmark session so the server does not keep old code.
-- The generic "missing authorization" claim is the main false-positive pattern. A verifier step that checks whether a claim is caused by the diff should remove it.
+- Generic advice is the main false-positive family across PRs. The verifier step should target it. Test it against both clean cases and the buggy cases, and check that planted bugs still pass.
+- The buggy-inventory bugs are obvious. They confirm the pipeline works on new code, but they don't test the verifier on hard cases. Add a subtle bug in a later PR.
 - Verify findings by hand against the diff. The grounding step confirms the quoted text exists in the diff, not that the claim is true.
