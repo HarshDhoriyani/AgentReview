@@ -9,6 +9,7 @@ from app.agents.lead_agent import merge_findings
 from app.agents.prompts import PROMPT_VERSION
 from app.agents.security_agent import review_security
 from app.agents.test_agent import review_test
+from app.agents.verifier import verify_candidate
 from app.config import Settings
 from app.ingestion.chunker import ReviewChunk, chunk_diff, is_test_path
 from app.ingestion.diff_parser import DiffFile
@@ -105,6 +106,40 @@ async def run_review(
             candidates.extend(grounded)
     candidates = _dedupe(candidates)
 
+    verifier_rejected = 0
+    if settings.verifier_enabled and candidates:
+        report("Verifying candidate findings")
+
+        async def check(candidate: Finding) -> bool:
+            chunk = _chunk_for(candidate, chunks)
+            claim = _neutralize(
+                f"Title: {candidate.title}\n"
+                f"Explanation: {candidate.explanation}\n"
+                f"File: {candidate.file}\n"
+                f"Lines: {candidate.line_start}-{candidate.line_end}"
+            )
+            diff_text = _neutralize(chunk.text) if chunk is not None else ""
+            try:
+                review = await call(
+                    verify_candidate,
+                    claim,
+                    diff_text,
+                    test_context,
+                    settings.specialist_model,
+                    groq_key,
+                )
+            except Exception:
+                logger.exception("Verifier failed; keeping candidate unverified.")
+                failed.add("verifier")
+                return True  # fail open, and show the failure in the result
+            usages.append(review.usage)
+            return review.keep
+
+        decisions = await asyncio.gather(*(check(c) for c in candidates))
+        verified = [c for c, keep in zip(candidates, decisions) if keep]
+        verifier_rejected = len(candidates) - len(verified)
+        candidates = verified
+
     if candidates:
         report("Merging findings")
         payload = [{"id": i, **c.model_dump()} for i, c in enumerate(candidates)]
@@ -134,6 +169,7 @@ async def run_review(
     final = [c for c in selected if c.confidence >= MIN_CONFIDENCE]
     filtered = (
         rejected_count
+        + verifier_rejected
         + (len(candidates) - len(selected))
         + (len(selected) - len(final))
     )
@@ -243,3 +279,12 @@ def _sum_metric(usages: list[AgentUsage], name: str, incomplete: bool) -> Any:
     if any(value is None for value in values):
         return None
     return sum(values)
+
+def _chunk_for(finding: Finding, chunks: list[ReviewChunk]) -> ReviewChunk | None:
+    """Return the chunk that contains the finding's start line, if any."""
+
+    same_file = [c for c in chunks if c.file_path == finding.file]
+    for chunk in same_file:
+        if chunk.line_start <= finding.line_start <= chunk.line_end:
+            return chunk
+    return same_file[0] if same_file else None

@@ -6,6 +6,8 @@ from app.models.schemas import (
     LeadReview,
     SpecialistFindings,
     SpecialistReview,
+    VerifierReview,
+    VerifierVerdict,
 )
 
 
@@ -40,6 +42,23 @@ def parse_lead_response(response: Any) -> LeadReview:
     return LeadReview(
         keep_ids=structured.keep_ids,
         summary=structured.summary,
+        usage=usage_from_response(response),
+    )
+
+
+def parse_verifier_response(response: Any) -> VerifierReview:
+    """Validate the verifier's yes/no verdict and extract run metrics."""
+
+    content = response.content
+    if isinstance(content, VerifierVerdict):
+        structured = content
+    elif isinstance(content, dict):
+        structured = VerifierVerdict.model_validate(content)
+    else:
+        raise ValueError("Verifier returned invalid structured output")
+    return VerifierReview(
+        keep=structured.verdict == "yes",
+        reason=structured.reason,
         usage=usage_from_response(response),
     )
 

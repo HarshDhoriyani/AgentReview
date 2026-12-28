@@ -119,3 +119,20 @@ class StoredReview(BaseModel):
     created_at: datetime
     result: ReviewResult
     decisions: dict[int, ReviewDecision] = Field(default_factory=dict)
+
+
+class VerifierVerdict(BaseModel):
+    """Structured yes/no answer from the verifier for one candidate finding."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["yes", "no"]
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class VerifierReview(BaseModel):
+    """Verifier decision for one candidate, with provider usage."""
+
+    keep: bool
+    reason: str = ""
+    usage: AgentUsage = Field(default_factory=AgentUsage)

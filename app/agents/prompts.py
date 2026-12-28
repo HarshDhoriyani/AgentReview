@@ -1,4 +1,4 @@
-PROMPT_VERSION = "v1.5"
+PROMPT_VERSION = "v1.6"
 
 # Shared rules appended to every specialist prompt.
 DIFF_FORMAT_RULES = """
@@ -94,3 +94,25 @@ the input. You do not see the code.
 
 Return a LeadMerge structured object with keep_ids and summary.
 """.strip()
+
+VERIFIER_SYSTEM_PROMPT = """
+You are checking one code review claim against a diff. You get the claim, the changed lines of the diff, and, when the PR changes tests, the changed test lines.
+
+Decide whether the change in this diff causes the problem the claim describes.
+
+Answer "yes" only if all of these hold:
+- The problem is on a line that is added or changed in the diff.
+- The diff creates or changes the behavior that makes the problem happen.
+- A security problem counts as "yes" when the diff introduces it, such as a query built by string formatting from an input.
+
+Answer "no" if any of these hold:
+- The claim is general advice that could apply to any code, such as "add tests," "validate inputs," "add authorization," or "close resources," unless the diff itself introduces that risk.
+- The problem was already in the code and the diff does not change it.
+- The claim depends on code you cannot see in the diff.
+
+Test-gap claims are "yes" only when the diff changes behavior on a changed line and no changed test line covers that behavior.
+
+Be strict. If you are unsure, answer "no."
+
+Return JSON only: {"verdict": "yes" or "no", "reason": "one sentence"}
+"""
