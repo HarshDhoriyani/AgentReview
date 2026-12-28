@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     max_chunks: int = Field(default=40, ge=1)
     chunk_char_budget: int = Field(default=12000, ge=500)
     concurrency: int = Field(default=1, ge=1)
+    verifier_enabled: bool = False
     database_url: str = "sqlite:///reviews.db"
     log_level: str = "INFO"
 

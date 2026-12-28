@@ -55,6 +55,7 @@ Optional application settings and their defaults:
 | `CONCURRENCY` | `1` | Maximum concurrent model calls |
 | `DATABASE_URL` | `sqlite:///reviews.db` | SQLite database URL for review history |
 | `LOG_LEVEL` | `INFO` | Application log level |
+| `VERIFIER_ENABLED` | `false` | Set to true to check each candidate finding with a second model call |
 
 ## Run
 
