@@ -1,4 +1,4 @@
-PROMPT_VERSION = "v1.6"
+PROMPT_VERSION = "v1.7"
 
 # Shared rules appended to every specialist prompt.
 DIFF_FORMAT_RULES = """
@@ -110,7 +110,7 @@ Answer "no" if any of these hold:
 - The problem was already in the code and the diff does not change it.
 - The claim depends on code you cannot see in the diff.
 
-Test-gap claims are "yes" only when the diff changes behavior on a changed line and no changed test line covers that behavior.
+Test-gap claims are "yes" only when the diff changes existing behavior on a changed line, the claim names that changed behavior, and no changed test line covers it. A claim that new code lacks tests is "no."
 
 Be strict. If you are unsure, answer "no."
 
