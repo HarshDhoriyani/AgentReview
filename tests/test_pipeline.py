@@ -94,7 +94,7 @@ def test_pipeline_continues_when_one_specialist_fails(monkeypatch: pytest.Monkey
         "+danger()",
         files,
         [make_chunk("app.py", 1, 1, "+danger()")],
-        settings=Settings(groq_api_key="test", google_api_key="test", concurrency=2),
+        settings=Settings(_env_file=None, groq_api_key="test", google_api_key="test", concurrency=2),
         storage=storage,
         progress_callback=progress.append,
     ))
@@ -123,7 +123,7 @@ def test_pipeline_sums_metrics_when_all_calls_succeed(monkeypatch: pytest.Monkey
         "+code",
         files,
         [make_chunk("app.py", 1, 1, "+code")],
-        settings=Settings(concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3),
         storage=storage,
     ))
 
@@ -163,7 +163,7 @@ def test_pipeline_retries_lead_after_transient_gemini_error(
         "",
         [DiffFile("app.py", "modified", "app.py", ())],
         [make_chunk("app.py", 1, 1, "+for i in range(len(items) + 1):")],
-        settings=Settings(google_api_key="test", lead_model="test-model"),
+        settings=Settings(_env_file=None, google_api_key="test", lead_model="test-model"),
         storage=storage,
     ))
 
@@ -195,7 +195,7 @@ def test_pipeline_concurrency_limits_each_specialist_call(
         "",
         files,
         chunks,
-        settings=Settings(concurrency=2),
+        settings=Settings(_env_file=None, concurrency=2),
         storage=storage,
     ))
 
@@ -222,7 +222,7 @@ def test_pipeline_rejects_findings_without_matching_diff_evidence(
         "+danger()",
         files,
         [make_chunk("app.py", 1, 1, "+danger()")],
-        settings=Settings(concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3),
         storage=storage,
     ))
 
@@ -254,7 +254,7 @@ def test_pipeline_rejects_file_scoped_claim_without_full_file_context(
         "",
         files,
         [make_chunk("app.py", 1, 1, "+if enabled:")],
-        settings=Settings(concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3),
         storage=storage,
     ))
 
@@ -303,7 +303,7 @@ def test_pipeline_supplies_full_file_context_and_uses_it_for_grounding(
         "",
         files,
         [make_chunk("src/run.js", 3, 3, diff_line)],
-        settings=Settings(concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3),
         repository_context={"src/run.js": source},
         storage=storage,
     ))
@@ -379,7 +379,7 @@ def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
         "",
         files,
         [make_chunk("tests/test_decoders.py", 1, 1, f"+{source}")],
-        settings=Settings(concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3),
         storage=storage,
     ))
 
@@ -432,7 +432,7 @@ def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
         "",
         files,
         chunks,
-        settings=Settings(concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3),
         storage=storage,
     ))
 
@@ -459,7 +459,7 @@ def test_pipeline_ignores_lead_ids_that_were_not_candidates(
         "+danger()",
         files,
         [make_chunk("app.py", 1, 1, "+danger()")],
-        settings=Settings(concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3),
         storage=storage,
     ))
 
