@@ -93,7 +93,7 @@ def test_verifier_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
         calls.append("called")
         return VerifierReview(keep=False)
 
-    seen, result = _run(monkeypatch, Settings(concurrency=3), verify)
+    seen, result = _run(monkeypatch, Settings(_env_file=None, concurrency=3), verify)
 
     assert calls == []
     assert len(seen) == 1
@@ -103,7 +103,7 @@ def test_verifier_drops_rejected_candidates_before_the_lead(monkeypatch: pytest.
     async def verify(*args: object, **kwargs: object) -> VerifierReview:
         return VerifierReview(keep=False, reason="Generic advice.")
 
-    seen, result = _run(monkeypatch, Settings(concurrency=3, verifier_enabled=True), verify)
+    seen, result = _run(monkeypatch, Settings(_env_file=None, concurrency=3, verifier_enabled=True), verify)
 
     assert seen == []
     assert result.findings == []
@@ -114,7 +114,7 @@ def test_verifier_keeps_accepted_candidates(monkeypatch: pytest.MonkeyPatch) -> 
     async def verify(*args: object, **kwargs: object) -> VerifierReview:
         return VerifierReview(keep=True, reason="Diff causes it.")
 
-    seen, result = _run(monkeypatch, Settings(concurrency=3, verifier_enabled=True), verify)
+    seen, result = _run(monkeypatch, Settings(_env_file=None, concurrency=3, verifier_enabled=True), verify)
 
     assert len(seen) == 1
     assert len(result.findings) == 1
@@ -124,7 +124,8 @@ def test_verifier_failure_keeps_candidate_and_reports_it(monkeypatch: pytest.Mon
     async def verify(*args: object, **kwargs: object) -> VerifierReview:
         raise RuntimeError("verifier down")
 
-    seen, result = _run(monkeypatch, Settings(concurrency=3, verifier_enabled=True), verify)
+    seen, result = _run(monkeypatch, Settings(_env_file=None, concurrency=3, verifier_enabled=True), verify)
 
     assert len(seen) == 1
     assert "verifier" in result.reviewers_failed
+
