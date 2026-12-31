@@ -66,6 +66,11 @@ def test_evidence_on_removed_line_is_rejected():
     assert accepted == [] and rejected == 1
 
 
+def test_unchanged_context_cannot_anchor_a_finding():
+    claim = _claim(evidence="def handler(request):")
+    assert ground_findings([claim], _chunks(), complete_files=set()) == ([], 1)
+
+
 def test_quote_not_in_diff_is_rejected():
     claim = _claim(evidence="os.system(user_cmd)")
     accepted, rejected = ground_findings([claim], _chunks(), complete_files=set())

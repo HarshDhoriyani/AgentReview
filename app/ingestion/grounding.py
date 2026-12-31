@@ -46,7 +46,7 @@ def ground_findings(
 
 def _needle(evidence: str) -> str | None:
     text = evidence.strip()
-    if text[:1] in ("+", "-"):
+    if text.startswith("+"):
         text = text[1:].strip()
     if len(text) < MIN_EVIDENCE_CHARS:
         return None  # too short to identify one line reliably
@@ -62,7 +62,7 @@ def _locate(claim: SpecialistFinding, chunks: list[ReviewChunk]) -> tuple[str, i
     hits: list[tuple[str, int]] = []
     for chunk in chunks:
         for line in chunk.lines:
-            if line.number is not None and needle in line.content:
+            if line.sign == "+" and line.number is not None and needle in line.content:
                 hits.append((chunk.file_path, line.number))
     if not hits:
         return None
