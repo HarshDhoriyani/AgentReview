@@ -1,0 +1,57 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-feature",
+  "findings": [
+    {
+      "file": "app.py",
+      "line_start": 10,
+      "line_end": 10,
+      "category": "security",
+      "severity": "critical",
+      "confidence": 0.98,
+      "title": "SQL injection risk in delete_user",
+      "explanation": "The function constructs an SQL statement by interpolating the user_id directly into the query string. If user_id contains malicious SQL, it will be executed, leading to an injection vulnerability.",
+      "suggested_fix": "Use a parameterized query, e.g., conn.execute('DELETE FROM users WHERE id = ?', (user_id,))"
+    },
+    {
+      "file": "app.py",
+      "line_start": 14,
+      "line_end": 14,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 0.96,
+      "title": "Off‑by‑one error in first_k_scores",
+      "explanation": "The list comprehension iterates over range(len(scores) + 1), which accesses scores[len(scores)] on the last iteration and raises IndexError.",
+      "suggested_fix": "Iterate over range(len(scores)) or use scores[:k] with a proper k parameter."
+    },
+    {
+      "file": "app.py",
+      "line_start": 18,
+      "line_end": 18,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 0.94,
+      "title": "Changed behavior for n == 0 in last_n",
+      "explanation": "Originally the function returned items[-n:] which for n == 0 yields the full list. The new conditional returns an empty list when n is 0, altering the contract and potentially breaking callers that expect the full list.",
+      "suggested_fix": "Preserve original semantics, e.g., return items[-n:] without the conditional, or explicitly handle n == 0 to return the full list if that is the intended behavior."
+    }
+  ],
+  "summary": "The code contains a critical SQL injection vulnerability in the delete_user function due to string interpolation. Additionally, an off-by-one error in first_k_scores will cause an IndexError during list iteration. Finally, the last_n function exhibits a regression where n=0 no longer returns the full list as expected by legacy callers.",
+  "specialist_findings_raw_count": 7,
+  "unsupported_findings_filtered": 4,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.7",
+  "tokens_in": 10820,
+  "tokens_out": 4547,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

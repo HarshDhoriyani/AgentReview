@@ -1,0 +1,57 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-feature",
+  "findings": [
+    {
+      "file": "app.py",
+      "line_start": 10,
+      "line_end": 10,
+      "category": "security",
+      "severity": "high",
+      "confidence": 1.0,
+      "title": "SQL injection vulnerability in delete_user",
+      "explanation": "The function builds the DELETE statement by directly interpolating the user_id string into the SQL query using an f‑string. An attacker can supply a crafted user_id that alters the query, leading to SQL injection.",
+      "suggested_fix": "Use a parameterized query, e.g., conn.execute(\"DELETE FROM users WHERE id = ?\", (user_id,))"
+    },
+    {
+      "file": "app.py",
+      "line_start": 14,
+      "line_end": 14,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 0.9,
+      "title": "Off‑by‑one error and missing parameter in first_k_scores",
+      "explanation": "The function iterates over range(len(scores) + 1), which accesses scores[len(scores)] and raises IndexError. Moreover, the function signature lacks a parameter specifying how many scores to return, making the implementation ill‑defined.",
+      "suggested_fix": "Add a parameter k and return scores[:k] (or use range(k) with proper bounds)."
+    },
+    {
+      "file": "app.py",
+      "line_start": 18,
+      "line_end": 18,
+      "category": "test",
+      "severity": "medium",
+      "confidence": 0.95,
+      "title": "Behavior change in last_n without corresponding test updates",
+      "explanation": "The function last_n now returns an empty list when n is 0, whereas the previous implementation returned the full list. This change in edge‑case behavior is not covered by any test modifications in this PR, risking unnoticed regressions.",
+      "suggested_fix": "Add or update tests for last_n to verify correct handling of n=0 and other edge cases."
+    }
+  ],
+  "summary": "The pull request introduces a critical SQL injection vulnerability in delete_user due to unsafe string interpolation. There is also an off-by-one error in first_k_scores, which additionally lacks a proper parameter to function correctly. Finally, the behavior change in last_n for n=0 is not accompanied by necessary test updates.",
+  "specialist_findings_raw_count": 5,
+  "unsupported_findings_filtered": 1,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.7",
+  "tokens_in": 7197,
+  "tokens_out": 3281,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

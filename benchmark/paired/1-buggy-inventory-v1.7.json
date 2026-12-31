@@ -1,0 +1,68 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-inventory",
+  "findings": [
+    {
+      "file": "inventory.py",
+      "line_start": 45,
+      "line_end": 45,
+      "category": "security",
+      "severity": "high",
+      "confidence": 0.95,
+      "title": "SQL injection via unsanitized term in search_by_name",
+      "explanation": "The function builds an SQL query using an f‑string with the user‑supplied term directly embedded, which can allow an attacker to inject arbitrary SQL code.",
+      "suggested_fix": "Use a parameterized query, e.g., conn.execute('SELECT sku, name, quantity FROM items WHERE name LIKE ?', (f\"%{term}%\",))"
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 19,
+      "line_end": 19,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 0.96,
+      "title": "Off‑by‑one error in pagination slice",
+      "explanation": "The end index is calculated as start + page_size + 1, which returns one element beyond the requested page size. This can expose extra items and break callers expecting exactly page_size items.",
+      "suggested_fix": "Change the calculation to `end = start + page_size`."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 27,
+      "line_end": 27,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 0.98,
+      "title": "Incorrect stock‑availability check",
+      "explanation": "The condition `if amount < item.quantity:` raises an error when the requested amount is *less* than available stock, which is the opposite of the intended logic. It should raise when the requested amount exceeds available quantity.",
+      "suggested_fix": "Replace the condition with `if amount > item.quantity:` (or `>=` if zero stock should be disallowed)."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 32,
+      "line_end": 32,
+      "category": "bug",
+      "severity": "low",
+      "confidence": 0.94,
+      "title": "Mutable default argument for tags",
+      "explanation": "The default value for `tags` is a mutable list (`[]`). All calls that omit `tags` will share the same list instance, leading to unexpected cross‑contamination of tag data between items.",
+      "suggested_fix": "Use `None` as the default and create a new list inside the function, e.g., `tags: Optional[list[str]] = None` and then `tags = [] if tags is None else tags`."
+    }
+  ],
+  "summary": "The PR contains a critical SQL injection vulnerability in the search_by_name function due to unsanitized input usage. It also includes an off-by-one error in the pagination logic that returns extra items and an inverted condition in stock reservation that fails when stock is sufficient. Additionally, the code uses a mutable default argument for tags, which causes potential data contamination across function calls.",
+  "specialist_findings_raw_count": 8,
+  "unsupported_findings_filtered": 4,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.7",
+  "tokens_in": 15284,
+  "tokens_out": 5022,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}
