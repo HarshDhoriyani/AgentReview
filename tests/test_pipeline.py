@@ -11,6 +11,7 @@ from app.models.schemas import (
     LeadReview,
     SpecialistFinding,
     SpecialistReview,
+    VerifierReview,
 )
 from app.storage.db import ReviewStorage
 
@@ -275,6 +276,13 @@ def test_pipeline_supplies_full_file_context_and_uses_it_for_grounding(
     )
     diff_line = "+  return missingThing();"
     received_context: list[str] = []
+    verifier_context: list[str] = []
+
+    async def verify(claim, diff_text, context, *args):
+        verifier_context.append(context)
+        return VerifierReview(keep=True)
+
+    monkeypatch.setattr(pipeline, "verify_candidate", verify)
 
     async def bug(*args: object, **kwargs: object) -> SpecialistReview:
         context = kwargs["review_context"]
@@ -303,7 +311,7 @@ def test_pipeline_supplies_full_file_context_and_uses_it_for_grounding(
         "",
         files,
         [make_chunk("src/run.js", 3, 3, diff_line)],
-        settings=Settings(_env_file=None, concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3, verifier_enabled=True),
         repository_context={"src/run.js": source},
         storage=storage,
     ))
@@ -312,6 +320,7 @@ def test_pipeline_supplies_full_file_context_and_uses_it_for_grounding(
     assert result.unsupported_findings_filtered == 0
     assert result.repository_context_files == ["src/run.js"]
     assert len(received_context) == 1
+    assert received_context[0] in verifier_context[0]
     assert "missingThing" in received_context[0]
     assert "\\u003c/review_context>" in received_context[0]
     storage.close()
@@ -393,6 +402,14 @@ def test_pipeline_rejects_file_wide_claims_from_patch_excerpts(
 def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    verified = []
+
+    async def verify(claim, diff_text, context, *args):
+        verified.append((diff_text, context))
+        return VerifierReview(keep=True)
+
+    monkeypatch.setattr(pipeline, "verify_candidate", verify)
+
     async def test(diff_text: str, *args: object, **kwargs: object) -> SpecialistReview:
         context = kwargs["review_context"]
         assert isinstance(context, str)
@@ -432,10 +449,12 @@ def test_test_reviewer_receives_and_can_cite_cross_file_test_hunks(
         "",
         files,
         chunks,
-        settings=Settings(_env_file=None, concurrency=3),
+        settings=Settings(_env_file=None, concurrency=3, verifier_enabled=True),
         storage=storage,
     ))
 
+    assert "+assert result == 1" in verified[0][0]
+    assert "+return 2" in verified[0][1]
     assert len(result.findings) == 1
     assert result.findings[0].file == "tests/test_app.py"
     storage.close()
@@ -466,3 +485,82 @@ def test_pipeline_ignores_lead_ids_that_were_not_candidates(
     assert len(result.findings) == 1
     assert result.findings[0].title == "SQL injection"
     storage.close()
+
+
+def test_unseen_hunk_cannot_supply_evidence(monkeypatch):
+    async def security(diff_text, *args, **kwargs):
+        if "safe_call()" in diff_text:
+            return SpecialistReview(findings=[_finding()])
+        return SpecialistReview()
+
+    async def lead(*args):
+        return LeadReview(keep_ids=[0], summary="Unexpected candidate")
+
+    _patch(monkeypatch, security=security, lead=lead)
+    result = asyncio.run(pipeline.run_review(
+        "", [DiffFile("app.py", "modified", "app.py", ())],
+        [make_chunk("app.py", 1, 1, "+safe_call()"),
+         make_chunk("app.py", 50, 50, "+danger()")],
+        settings=Settings(_env_file=None),
+        storage=ReviewStorage("sqlite:///:memory:"),
+    ))
+    assert result.findings == []
+    assert result.unsupported_findings_filtered == 1
+
+
+def test_only_strongest_supported_candidate_reaches_lead(monkeypatch):
+    seen = []
+
+    async def security(*args, **kwargs):
+        return SpecialistReview(findings=[
+            _finding(confidence=0.6), _finding(confidence=0.95),
+            _finding(title="Uncertain issue", confidence=0.4),
+        ])
+
+    async def lead(findings, *args):
+        seen.extend(findings)
+        return LeadReview(keep_ids=[0], summary="One issue.")
+
+    _patch(monkeypatch, security=security, lead=lead)
+    result = asyncio.run(pipeline.run_review(
+        "", [DiffFile("app.py", "modified", "app.py", ())],
+        [make_chunk("app.py", 1, 1, "+danger()")],
+        settings=Settings(_env_file=None),
+        storage=ReviewStorage("sqlite:///:memory:"),
+    ))
+    assert [f["confidence"] for f in seen] == [0.95]
+    assert result.unsupported_findings_filtered == 2
+    assert len(result.findings) == 1
+
+
+@pytest.mark.parametrize("scenario", ["new", "budget", "truncated", "complete"])
+def test_test_gaps_require_existing_file_and_complete_context(monkeypatch, scenario):
+    async def test(diff_text, *args, **kwargs):
+        if "app.py" in diff_text:
+            return SpecialistReview(findings=[_finding(category="test", title="Gap")])
+        return SpecialistReview(findings=[_finding(
+            file="tests/check.py", category="test", title="Weak assertion",
+            evidence="assert True",
+        )])
+
+    async def lead(findings, *args):
+        return LeadReview(keep_ids=[f["id"] for f in findings], summary="Review")
+
+    _patch(monkeypatch, test=test, lead=lead)
+    if scenario == "budget":
+        monkeypatch.setattr(pipeline, "_TEST_CONTEXT_CHAR_BUDGET", 5)
+    files = [
+        DiffFile("app.py", "added" if scenario == "new" else "modified", None,
+                 (DiffHunk(1, 0, 1, 1, ("+danger()",)),)),
+        DiffFile("tests/check.py", "modified", None,
+                 (DiffHunk(1, 0, 1, 1, ("+assert True",)),)),
+    ]
+    settings = Settings(_env_file=None, max_chunks=1 if scenario == "truncated" else 2)
+    chunks, _ = pipeline.chunk_diff(files, max_chunks=settings.max_chunks)
+    result = asyncio.run(pipeline.run_review(
+        "", files, chunks, settings=settings,
+        storage=ReviewStorage("sqlite:///:memory:"),
+    ))
+    titles = [f.title for f in result.findings]
+    assert ("Gap" in titles) == (scenario == "complete")
+    assert ("Weak assertion" in titles) == (scenario != "truncated")

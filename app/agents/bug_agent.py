@@ -3,7 +3,7 @@ from agno.models.groq import Groq
 
 from app.agents.prompts import BUG_SYSTEM_PROMPT
 from app.agents.responses import parse_specialist_response
-from app.models.schemas import SpecialistFindings, SpecialistReview
+from app.models.schemas import BugFindings, SpecialistReview
 
 
 def create_bug_agent(model_name: str, api_key: str | None = None) -> Agent:
@@ -13,7 +13,7 @@ def create_bug_agent(model_name: str, api_key: str | None = None) -> Agent:
         name="Bug Reviewer",
         model=Groq(id=model_name, api_key=api_key),
         instructions=[BUG_SYSTEM_PROMPT],
-        output_schema=SpecialistFindings,
+        output_schema=BugFindings,
         parse_response=True,
         telemetry=False,
     )
@@ -33,6 +33,6 @@ async def review_bug(
     response = await reviewer.arun(
         f"<review_context>\n{review_context}\n</review_context>\n"
         f"<diff_data>\n{diff_text}\n</diff_data>",
-        output_schema=SpecialistFindings,
+        output_schema=BugFindings,
     )
-    return parse_specialist_response(response)
+    return parse_specialist_response(response, BugFindings)

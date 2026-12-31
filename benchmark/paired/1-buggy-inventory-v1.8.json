@@ -1,0 +1,68 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-inventory",
+  "findings": [
+    {
+      "file": "inventory.py",
+      "line_start": 45,
+      "line_end": 45,
+      "category": "security",
+      "severity": "high",
+      "confidence": 1.0,
+      "title": "SQL injection via unsanitized term in search_by_name",
+      "explanation": "The function constructs an SQL query by directly interpolating the user‑supplied 'term' into the statement using an f‑string. An attacker can supply a value containing SQL syntax (e.g., \"' OR 1=1 --\") which will be executed by the database, allowing data leakage or modification. The vulnerability is triggered when search_by_name is called with a crafted term, leading to arbitrary SQL execution.",
+      "suggested_fix": "Use a parameterized query instead of string interpolation, e.g.,\ncur = conn.execute(\n    \"SELECT sku, name, quantity FROM items WHERE name LIKE ?\",\n    (f\"%{term}%\",)\n)"
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 19,
+      "line_end": 19,
+      "category": "bug",
+      "severity": "low",
+      "confidence": 0.95,
+      "title": "Off‑by‑one error in pagination range",
+      "explanation": "The end index is calculated as start + page_size + 1, which returns one extra item per page. Callers expecting exactly page_size items will receive an oversized slice.",
+      "suggested_fix": "Change the calculation to `end = start + page_size`."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 27,
+      "line_end": 27,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 0.97,
+      "title": "Incorrect stock availability check",
+      "explanation": "The function raises a ValueError when `amount < item.quantity`, which is the opposite of the intended logic. Valid reservations where amount is less than or equal to available stock are incorrectly rejected, while over‑draws may succeed.",
+      "suggested_fix": "Replace the condition with `if amount > item.quantity:`."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 32,
+      "line_end": 32,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 0.93,
+      "title": "Mutable default argument for tags list",
+      "explanation": "Using `tags: list[str] = []` creates a single list shared by all calls to `make_item`. Modifying the tags of one item will affect subsequent items created without an explicit tags argument.",
+      "suggested_fix": "Change the signature to `def make_item(..., tags: list[str] | None = None) -> Item:` and inside the function set `tags = tags if tags is not None else []`."
+    }
+  ],
+  "summary": "The pull request contains a critical SQL injection vulnerability in the search function due to unsafe f-string interpolation. Additionally, there is a logic error in the stock availability check that reverses the condition, causing incorrect validation. The pagination logic exhibits an off-by-one error, and the item creation function uses a mutable default argument that could lead to unintended state sharing between instances.",
+  "specialist_findings_raw_count": 5,
+  "unsupported_findings_filtered": 1,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.8",
+  "tokens_in": 11843,
+  "tokens_out": 3185,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

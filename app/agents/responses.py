@@ -11,16 +11,18 @@ from app.models.schemas import (
 )
 
 
-def parse_specialist_response(response: Any) -> SpecialistReview:
+def parse_specialist_response(
+    response: Any, schema: type[SpecialistFindings] = SpecialistFindings,
+) -> SpecialistReview:
     """Validate structured specialist findings and extract run metrics."""
 
     content = response.content
-    if isinstance(content, SpecialistFindings):
+    if isinstance(content, schema):
         structured = content
     elif isinstance(content, dict):
-        structured = SpecialistFindings.model_validate(content)
+        structured = schema.model_validate(content)
     elif isinstance(content, list):
-        structured = SpecialistFindings.model_validate({"findings": content})
+        structured = schema.model_validate({"findings": content})
     else:
         raise ValueError("Specialist returned invalid structured output")
     return SpecialistReview(

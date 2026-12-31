@@ -1,0 +1,57 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-feature",
+  "findings": [
+    {
+      "file": "app.py",
+      "line_start": 10,
+      "line_end": 10,
+      "category": "security",
+      "severity": "high",
+      "confidence": 0.95,
+      "title": "SQL injection via unparameterized user_id in delete_user",
+      "explanation": "The new delete_user function builds an SQL statement by interpolating the raw user_id string directly into the query using an f-string. If an attacker supplies a crafted user_id such as \"1 OR 1=1\", the resulting query becomes \"DELETE FROM users WHERE id = 1 OR 1=1\", which would delete all rows. This allows unauthenticated data manipulation without any sanitization or parameterization.",
+      "suggested_fix": "Use a parameterized query to separate code from data, e.g., conn.execute(\"DELETE FROM users WHERE id = ?\", (user_id,))"
+    },
+    {
+      "file": "app.py",
+      "line_start": 14,
+      "line_end": 14,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 1.0,
+      "title": "Off-by-one error in first_k_scores",
+      "explanation": "The list comprehension iterates over range(len(scores) + 1), which includes an index equal to len(scores). Accessing scores[len(scores)] raises an IndexError for any non‑empty list, breaking the function at runtime.",
+      "suggested_fix": "Iterate only up to len(scores): return [scores[i] for i in range(len(scores))] or simply return scores[:] if the intent is to return all elements."
+    },
+    {
+      "file": "app.py",
+      "line_start": 18,
+      "line_end": 18,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 1.0,
+      "title": "Changed semantics of last_n for n == 0",
+      "explanation": "The original implementation returned the full list when n was zero (items[-0:] == items[:]), but the new code returns an empty list in that case. Existing callers that relied on the original behavior will now receive incorrect results, potentially causing logical errors.",
+      "suggested_fix": "Restore original behavior or handle zero explicitly: return items[-n:] if n else items[:] (or simply remove the conditional)."
+    }
+  ],
+  "summary": "The pull request introduces a critical SQL injection vulnerability by using unparameterized string interpolation in a database query. Additionally, there is an off-by-one error in the list iteration of first_k_scores that will trigger runtime exceptions. Finally, the function last_n contains a logic change for the edge case where n equals zero, which deviates from the original implementation's behavior.",
+  "specialist_findings_raw_count": 6,
+  "unsupported_findings_filtered": 3,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.8",
+  "tokens_in": 9850,
+  "tokens_out": 4976,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

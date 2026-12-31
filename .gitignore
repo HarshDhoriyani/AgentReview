@@ -5,3 +5,4 @@ __pycache__/
 *.py[cod]
 reviews.db
 *.db
+benchmark/*-source.zip

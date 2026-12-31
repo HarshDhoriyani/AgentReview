@@ -93,7 +93,7 @@ def _render_review(
     )
     if result.unsupported_findings_filtered:
         st.caption(
-            f"Unsupported or unverifiable candidate findings filtered: "
+            f"Candidate findings filtered or merged: "
             f"{result.unsupported_findings_filtered}"
         )
 

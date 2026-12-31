@@ -111,12 +111,10 @@ def is_test_path(path: str) -> bool:
     lower = path.lower()
     name = lower.rsplit("/", 1)[-1]
     return (
-        "/tests/" in lower
-        or "/test/" in lower
-        or "/__tests__/" in lower
+        any(part in {"tests", "test", "__tests__"} for part in lower.split("/")[:-1])
         or name.startswith("test_")
         or name.endswith((
-            "_test.py", ".test.js", ".test.ts", ".test.tsx",
-            ".spec.js", ".spec.ts", ".spec.tsx",
+            "_test.py", "_test.go", ".test.js", ".test.jsx", ".test.ts", ".test.tsx",
+            ".spec.js", ".spec.jsx", ".spec.ts", ".spec.tsx",
         ))
     )
