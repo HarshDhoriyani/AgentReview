@@ -14,7 +14,7 @@ from app.config import Settings
 from app.ingestion.chunker import ReviewChunk, chunk_diff, is_test_path
 from app.ingestion.diff_parser import DiffFile
 from app.ingestion.grounding import ground_findings
-from app.models.schemas import AgentUsage, Finding, ReviewResult
+from app.models.schemas import AgentUsage, BugFinding, Finding, ReviewResult
 from app.storage.db import ReviewStorage
 from app.utils.retry import retry_async
 
@@ -109,8 +109,14 @@ async def run_review(
             visible = [chunk]
             if role == "test":
                 visible.extend(c for c in visible_tests if c is not chunk)
+            # A changed result alone cannot establish a defect. Only the test
+            # specialist has the coverage context to independently report a gap.
+            eligible = [
+                claim for claim in outcome.findings
+                if not (isinstance(claim, BugFinding) and claim.basis == "behavior_change_only")
+            ]
             grounded, _ = ground_findings(
-                outcome.findings, visible, complete_files={chunk.file_path} & complete.keys(),
+                eligible, visible, complete_files={chunk.file_path} & complete.keys(),
             )
             for finding in grounded:
                 if finding.confidence < MIN_CONFIDENCE:
@@ -134,6 +140,7 @@ async def run_review(
         async def check(candidate: Finding, origin: ReviewChunk) -> bool:
             chunk = _chunk_for(candidate, chunks)
             claim = _neutralize(
+                f"Category: {candidate.category}\n"
                 f"Title: {candidate.title}\n"
                 f"Explanation: {candidate.explanation}\n"
                 f"File: {candidate.file}\n"

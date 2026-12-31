@@ -7,8 +7,10 @@ A Python and Streamlit application that reviews GitHub pull requests or pasted u
 - Review a GitHub pull request or paste a unified diff.
 - Optionally fetch bounded complete contents of changed text files for stronger file-local reasoning.
 - Run specialist reviews for security issues, bugs, and test gaps.
-- Validate specialist evidence against changed diff hunks and provide changed test hunks as cross-file context.
-- Suppress unverifiable claims about missing tests when the unchanged repository test suite is not available, and show how many unsupported candidates were filtered.
+- Distinguish untested behavior changes from bugs. The bug reviewer must identify a failure or violated contract. A changed result alone can still warrant a regression test.
+- Require each finding to quote an added line visible to its reviewer. Unchanged and removed lines provide context only.
+- Share changed test hunks with the test reviewer. Suppress coverage claims on new files and when the diff or test context is truncated. Defects in changed tests remain eligible.
+- Show how many candidates were filtered or merged, including duplicate and low-confidence reports.
 - View findings by severity, then accept or dismiss them.
 - Save review history and decisions in a local SQLite database.
 - Display model usage, estimated cost, reviewer failures, and review truncation when available.

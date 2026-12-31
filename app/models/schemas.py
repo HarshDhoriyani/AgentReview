@@ -46,6 +46,23 @@ class SpecialistFindings(BaseModel):
     findings: list[SpecialistFinding] = Field(default_factory=list)
 
 
+class BugFinding(SpecialistFinding):
+    category: Literal["bug"]
+    basis: Literal["observable_failure", "contract_violation", "behavior_change_only"]
+
+
+class BugFindings(SpecialistFindings):
+    findings: list[BugFinding] = Field(default_factory=list)
+
+
+class TestFinding(SpecialistFinding):
+    category: Literal["test"]
+
+
+class TestFindings(SpecialistFindings):
+    findings: list[TestFinding] = Field(default_factory=list)
+
+
 class LeadMerge(BaseModel):
     """Lead output: ids of candidate findings to keep, plus a summary."""
 

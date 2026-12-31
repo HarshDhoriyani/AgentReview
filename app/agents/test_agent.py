@@ -3,7 +3,7 @@ from agno.models.groq import Groq
 
 from app.agents.prompts import TEST_SYSTEM_PROMPT
 from app.agents.responses import parse_specialist_response
-from app.models.schemas import SpecialistFindings, SpecialistReview
+from app.models.schemas import SpecialistReview, TestFindings as CoverageFindings
 
 
 def create_test_agent(model_name: str, api_key: str | None = None) -> Agent:
@@ -13,7 +13,7 @@ def create_test_agent(model_name: str, api_key: str | None = None) -> Agent:
         name="Test Reviewer",
         model=Groq(id=model_name, api_key=api_key),
         instructions=[TEST_SYSTEM_PROMPT],
-        output_schema=SpecialistFindings,
+        output_schema=CoverageFindings,
         parse_response=True,
         telemetry=False,
     )
@@ -37,6 +37,6 @@ async def review_test(
     )
     response = await reviewer.arun(
         prompt,
-        output_schema=SpecialistFindings,
+        output_schema=CoverageFindings,
     )
-    return parse_specialist_response(response)
+    return parse_specialist_response(response, CoverageFindings)
