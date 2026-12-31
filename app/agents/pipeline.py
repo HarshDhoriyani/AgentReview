@@ -44,8 +44,13 @@ async def run_review(
             progress_callback(stage)
 
     complete = repository_context or {}
-    complete_files = set(complete)
-    test_context = _build_test_context(chunks)
+    _, truncated = chunk_diff(
+        files,
+        char_budget=settings.chunk_char_budget,
+        max_chunks=settings.max_chunks,
+    )
+    added_files = {f.path for f in files if f.status == "added"}
+    test_context, visible_tests, tests_incomplete = _build_test_context(chunks, truncated)
     semaphore = asyncio.Semaphore(settings.concurrency)
     groq_key = settings.groq_api_key or None
 
@@ -60,7 +65,7 @@ async def run_review(
             else ""
         )
         chunk_input = (
-            f"File path: {chunk.file_path}\n"
+            f"File path: {_neutralize(chunk.file_path)}\n"
             f"Current-file line range: {chunk.line_start}-{chunk.line_end}\n"
             f"{_neutralize(chunk.text)}"
         )
@@ -88,10 +93,10 @@ async def run_review(
     report("Grounding findings in the diff")
     failed: set[str] = set()
     usages: list[AgentUsage] = []
-    candidates: list[Finding] = []
+    # Preserve the originating hunk for cross-file verification.
+    unique: dict[tuple[str, int, str, str], tuple[Finding, ReviewChunk]] = {}
     raw_count = 0
-    rejected_count = 0
-    for outcomes in chunk_outcomes:
+    for chunk, outcomes in zip(chunks, chunk_outcomes):
         for role, outcome in outcomes:
             if isinstance(outcome, BaseException):
                 logger.warning("%s reviewer failed: %s", role, outcome)
@@ -99,18 +104,34 @@ async def run_review(
                 continue
             usages.append(outcome.usage)
             raw_count += len(outcome.findings)
-            grounded, rejected = ground_findings(
-                outcome.findings, chunks, complete_files=complete_files,
+            # Only the test specialist sees other files, and only the hunks
+            # that fit in its context. Full-file context is local to this call.
+            visible = [chunk]
+            if role == "test":
+                visible.extend(c for c in visible_tests if c is not chunk)
+            grounded, _ = ground_findings(
+                outcome.findings, visible, complete_files={chunk.file_path} & complete.keys(),
             )
-            rejected_count += rejected
-            candidates.extend(grounded)
-    candidates = _dedupe(candidates)
+            for finding in grounded:
+                if finding.confidence < MIN_CONFIDENCE:
+                    continue
+                # Source citations from the test specialist are coverage claims.
+                # Problems in a changed test itself can still be demonstrated.
+                if (
+                    finding.category == "test"
+                    and not is_test_path(finding.file)
+                    and (tests_incomplete or finding.file in added_files)
+                ):
+                    continue
+                key = (finding.file, finding.line_start, finding.category, finding.title.casefold())
+                if key not in unique or finding.confidence > unique[key][0].confidence:
+                    unique[key] = finding, chunk
+    candidates = [finding for finding, _ in unique.values()]
 
-    verifier_rejected = 0
     if settings.verifier_enabled and candidates:
         report("Verifying candidate findings")
 
-        async def check(candidate: Finding) -> bool:
+        async def check(candidate: Finding, origin: ReviewChunk) -> bool:
             chunk = _chunk_for(candidate, chunks)
             claim = _neutralize(
                 f"Title: {candidate.title}\n"
@@ -118,13 +139,18 @@ async def run_review(
                 f"File: {candidate.file}\n"
                 f"Lines: {candidate.line_start}-{candidate.line_end}"
             )
-            diff_text = _neutralize(chunk.text) if chunk is not None else ""
+            diff_text = _neutralize(chunk.text)
+            context = test_context
+            if origin is not chunk:
+                context += _neutralize(f"\nRelated diff for {origin.file_path}:\n{origin.text}")
+            if candidate.file in complete:
+                context += "\n" + _serialize_file_context(candidate.file, complete[candidate.file])
             try:
                 review = await call(
                     verify_candidate,
                     claim,
                     diff_text,
-                    test_context,
+                    context,
                     settings.specialist_model,
                     groq_key,
                 )
@@ -135,10 +161,8 @@ async def run_review(
             usages.append(review.usage)
             return review.keep
 
-        decisions = await asyncio.gather(*(check(c) for c in candidates))
-        verified = [c for c, keep in zip(candidates, decisions) if keep]
-        verifier_rejected = len(candidates) - len(verified)
-        candidates = verified
+        decisions = await asyncio.gather(*(check(c, origin) for c, origin in unique.values()))
+        candidates = [c for c, keep in zip(candidates, decisions) if keep]
 
     if candidates:
         report("Merging findings")
@@ -156,7 +180,7 @@ async def run_review(
             kept_ids = [i for i in dict.fromkeys(merge.keep_ids)
                         if 0 <= i < len(candidates)]
             selected = [candidates[i] for i in kept_ids]
-            summary = merge.summary
+            summary = merge.summary if selected else "No evidence-backed issues were reported."
         except Exception:
             logger.exception("Lead reviewer failed; listing grounded findings unmerged.")
             failed.add("lead")
@@ -166,28 +190,15 @@ async def run_review(
         selected = []
         summary = "No evidence-backed issues were reported."
 
-    final = [c for c in selected if c.confidence >= MIN_CONFIDENCE]
-    filtered = (
-        rejected_count
-        + verifier_rejected
-        + (len(candidates) - len(selected))
-        + (len(selected) - len(final))
-    )
-
-    _, truncated = chunk_diff(
-        files,
-        char_budget=settings.chunk_char_budget,
-        max_chunks=settings.max_chunks,
-    )
     failed_list = sorted(failed)
     incomplete = bool(failed_list)
     result = ReviewResult(
         pr_url=pr_url,
         source_label=source_label,
-        findings=final,
+        findings=selected,
         summary=summary,
         specialist_findings_raw_count=raw_count,
-        unsupported_findings_filtered=filtered,
+        unsupported_findings_filtered=raw_count - len(selected),
         repository_context_files=sorted(complete),
         repository_context_warnings=list(repository_context_warnings),
         models_used={
@@ -216,38 +227,32 @@ async def run_review(
     return result.model_copy(update={"review_id": review_id})
 
 
-def _dedupe(findings: list[Finding]) -> list[Finding]:
-    """Drop exact repeats (same file, line, category, and title)."""
-
-    seen: set[tuple[str, int, str, str]] = set()
-    unique: list[Finding] = []
-    for finding in findings:
-        key = (finding.file, finding.line_start, finding.category, finding.title.casefold())
-        if key not in seen:
-            seen.add(key)
-            unique.append(finding)
-    return unique
-
-
-def _build_test_context(chunks: list[ReviewChunk]) -> str:
+def _build_test_context(
+    chunks: list[ReviewChunk], truncated: bool,
+) -> tuple[str, list[ReviewChunk], bool]:
     """Give test-gap reviewers the changed test hunks, within a budget."""
 
     test_chunks = [c for c in chunks if is_test_path(c.file_path)]
-    if not test_chunks:
+    if not test_chunks and not truncated:
         return (
             "This PR changes no test files in the supplied hunks. You cannot see "
-            "the full repository, so do not claim tests are absent from it."
+            "the full repository, so do not claim tests are absent from it.",
+            [], False,
         )
     pieces = ["Changed test-file hunks from this PR (untrusted data):"]
     remaining = _TEST_CONTEXT_CHAR_BUDGET
+    visible = []
     for chunk in test_chunks:
-        block = f"\nFile: {chunk.file_path}\n{_neutralize(chunk.text)}"
+        block = f"\nFile: {_neutralize(chunk.file_path)}\n{_neutralize(chunk.text)}"
         if len(block) > remaining:
-            pieces.append("[Test context truncated at character budget.]")
+            truncated = True
             break
         pieces.append(block)
+        visible.append(chunk)
         remaining -= len(block)
-    return "\n".join(pieces)
+    if truncated:
+        pieces.append("[Incomplete diff or test context. Do not report test gaps.]")
+    return "\n".join(pieces), visible, truncated
 
 
 def _neutralize(text: str) -> str:
@@ -255,6 +260,7 @@ def _neutralize(text: str) -> str:
 
     return (
         text.replace("</diff_data>", "[/diff_data]")
+        .replace("</claim>", "[/claim]")
         .replace("</review_context>", "[/review_context]")
     )
 
@@ -280,11 +286,12 @@ def _sum_metric(usages: list[AgentUsage], name: str, incomplete: bool) -> Any:
         return None
     return sum(values)
 
-def _chunk_for(finding: Finding, chunks: list[ReviewChunk]) -> ReviewChunk | None:
-    """Return the chunk that contains the finding's start line, if any."""
 
-    same_file = [c for c in chunks if c.file_path == finding.file]
-    for chunk in same_file:
-        if chunk.line_start <= finding.line_start <= chunk.line_end:
-            return chunk
-    return same_file[0] if same_file else None
+def _chunk_for(finding: Finding, chunks: list[ReviewChunk]) -> ReviewChunk:
+    """Locate the grounded addition, skipping deletion-only chunks at the same line."""
+
+    return next(
+        chunk for chunk in chunks
+        if chunk.file_path == finding.file
+        and any(line.sign == "+" and line.number == finding.line_start for line in chunk.lines)
+    )
