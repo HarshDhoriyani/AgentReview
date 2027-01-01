@@ -1,0 +1,46 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-inventory",
+  "findings": [
+    {
+      "file": "inventory.py",
+      "line_start": 45,
+      "line_end": 45,
+      "category": "security",
+      "severity": "high",
+      "confidence": 0.9,
+      "title": "SQL injection via unsanitized term in search_by_name",
+      "explanation": "The function search_by_name builds an SQL query by interpolating the user‑controlled `term` directly into the query string using an f‑string. An attacker can inject malicious SQL fragments (e.g., \"%' OR 1=1 --%\") to manipulate the query, potentially exposing or modifying data. The trust boundary is the database connection; user input crosses it without validation or parameterisation.",
+      "suggested_fix": "Rewrite the query to use SQLite parameter binding, e.g., `cur = conn.execute(\"SELECT sku, name, quantity FROM items WHERE name LIKE ?\", (f\"%{term}%\",))`."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 27,
+      "line_end": 27,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 0.97,
+      "title": "Incorrect stock‑availability check",
+      "explanation": "`reserve_stock` raises a `ValueError` when `amount < item.quantity`, i.e., when there is enough stock. The logic should raise when the requested amount exceeds available quantity, causing legitimate reservations to fail.",
+      "suggested_fix": "Replace the condition with `if amount > item.quantity:` (or `>=` if zero stock should be disallowed)."
+    }
+  ],
+  "summary": "The pull request contains a critical SQL injection vulnerability in the search function due to unsanitized input interpolation. Additionally, the stock reservation logic incorrectly prevents successful reservations by using an inverted comparison operator. These bugs represent clear failures in security and functional correctness.",
+  "specialist_findings_raw_count": 8,
+  "unsupported_findings_filtered": 6,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.9",
+  "tokens_in": 9543,
+  "tokens_out": 3844,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}
