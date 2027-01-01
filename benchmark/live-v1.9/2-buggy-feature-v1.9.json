@@ -1,0 +1,57 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-feature",
+  "findings": [
+    {
+      "file": "app.py",
+      "line_start": 10,
+      "line_end": 10,
+      "category": "security",
+      "severity": "high",
+      "confidence": 1.0,
+      "title": "SQL injection via unsanitized user_id in delete_user",
+      "explanation": "The new delete_user function builds an SQL statement with an f-string that directly interpolates the caller‑provided user_id. An attacker controlling user_id can inject arbitrary SQL (e.g., \"0; DROP TABLE users; --\") which will be executed by the database, leading to unauthorized data modification or loss. The vulnerability is triggered whenever delete_user is called with a malicious user_id value.",
+      "suggested_fix": "Use a parameterized query to separate code from data, e.g., conn.execute('DELETE FROM users WHERE id = ?', (user_id,)) and validate that user_id has the expected type/format."
+    },
+    {
+      "file": "app.py",
+      "line_start": 14,
+      "line_end": 14,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 1.0,
+      "title": "Off‑by‑one error in first_k_scores causes IndexError",
+      "explanation": "The list comprehension iterates over range(len(scores) + 1), which includes an index equal to len(scores). Accessing scores[len(scores)] raises an IndexError for any non‑empty list, breaking the function at runtime.",
+      "suggested_fix": "Change the range to range(len(scores)) or simply return scores[:k] where k is the desired count."
+    },
+    {
+      "file": "app.py",
+      "line_start": 18,
+      "line_end": 18,
+      "category": "test",
+      "severity": "high",
+      "confidence": 1.0,
+      "title": "Regression risk: last_n behavior changed for n=0",
+      "explanation": "The function last_n previously returned the full list when n was 0 because items[-0:] equals items[0:]. The new implementation returns an empty list for n=0 (\"return items[-n:] if n else []\"). No test in this diff exercises the n=0 case, so callers that relied on the original semantics may break. Add a test asserting that last_n([1,2,3], 0) returns [] (or verify intended behavior) to detect this regression.",
+      "suggested_fix": "Add a unit test covering the n=0 edge case, e.g., assert last_n([1,2,3], 0) == [] (or the intended result)."
+    }
+  ],
+  "summary": "The PR introduces a high-severity SQL injection vulnerability due to unsafe string interpolation in the delete_user function. Additionally, an off-by-one error causes a runtime IndexError in the first_k_scores function. The changes to last_n also introduce a behavioral regression for the n=0 case that requires verification through new test coverage.",
+  "specialist_findings_raw_count": 5,
+  "unsupported_findings_filtered": 2,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.9",
+  "tokens_in": 8307,
+  "tokens_out": 3970,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

@@ -1,0 +1,57 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-feature",
+  "findings": [
+    {
+      "file": "app.py",
+      "line_start": 10,
+      "line_end": 10,
+      "category": "security",
+      "severity": "high",
+      "confidence": 0.9,
+      "title": "SQL injection via string‑interpolated query",
+      "explanation": "The new delete_user function builds a SQL statement by directly interpolating the user_id argument into the query string. If user_id originates from an untrusted source, an attacker can inject arbitrary SQL, potentially deleting unintended records or executing additional commands. The function provides no validation or parameterisation, creating a trust boundary breach between caller input and the database execution layer.",
+      "suggested_fix": "Use a parameterised query to safely bind the user_id value, e.g., conn.execute(\"DELETE FROM users WHERE id = ?\", (user_id,))"
+    },
+    {
+      "file": "app.py",
+      "line_start": 14,
+      "line_end": 14,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 0.95,
+      "title": "IndexError in first_k_scores comprehension",
+      "explanation": "The list comprehension iterates i from 0 to len(scores) inclusive, accessing scores[i] when i equals len(scores), which is out of range and raises IndexError at runtime.",
+      "suggested_fix": "Iterate only up to len(scores) - 1, e.g., range(len(scores)) or use scores[:k] with a proper k parameter."
+    },
+    {
+      "file": "app.py",
+      "line_start": 18,
+      "line_end": 18,
+      "category": "test",
+      "severity": "medium",
+      "confidence": 0.93,
+      "title": "last_n behavior changed for n == 0 without accompanying test",
+      "explanation": "The original implementation returned items[-n:] which, when n is 0, yields the entire list. The new implementation returns [] when n is 0, altering the observable output. No test in the diff verifies this new edge‑case, so the change could introduce a regression for callers expecting the old behavior.",
+      "suggested_fix": "Add a test that calls last_n with n = 0 and asserts the result is an empty list, confirming the intended new behavior."
+    }
+  ],
+  "summary": "The pull request introduces a critical SQL injection vulnerability in the delete_user function due to string interpolation. The first_k_scores function contains an off-by-one error in its list comprehension that will cause an IndexError at runtime. Additionally, the last_n function changes its behavior for the edge case where n is 0 without an accompanying test to document the new expected outcome.",
+  "specialist_findings_raw_count": 6,
+  "unsupported_findings_filtered": 3,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.9",
+  "tokens_in": 9249,
+  "tokens_out": 4105,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

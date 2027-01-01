@@ -1,0 +1,46 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-inventory",
+  "findings": [
+    {
+      "file": "inventory.py",
+      "line_start": 27,
+      "line_end": 27,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 0.95,
+      "title": "Incorrect stock availability check",
+      "explanation": "The condition `if amount < item.quantity:` raises an error when there *is* enough stock and allows the subtraction when the requested amount exceeds the available quantity, violating the documented contract of raising on insufficient stock.",
+      "suggested_fix": "Use `if amount > item.quantity:` to detect insufficient stock."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 45,
+      "line_end": 45,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 0.9,
+      "title": "SQL injection vulnerability in search_by_name",
+      "explanation": "The function interpolates the user‑supplied `term` directly into the SQL query using an f‑string. If `term` contains quote characters or SQL syntax, it can break the query or be exploited, violating the expectation that the function safely searches by name.",
+      "suggested_fix": "Use parameterized queries: `conn.execute(\"SELECT sku, name, quantity FROM items WHERE name LIKE ?\", (f\"%{term}%\",))`."
+    }
+  ],
+  "summary": "The inventory system contains a logic error in the stock availability check that allows invalid subtractions. Additionally, the search function is vulnerable to SQL injection because it insecurely interpolates user input into queries. These issues must be addressed to ensure data integrity and prevent security breaches.",
+  "specialist_findings_raw_count": 8,
+  "unsupported_findings_filtered": 6,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.9",
+  "tokens_in": 8042,
+  "tokens_out": 4075,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

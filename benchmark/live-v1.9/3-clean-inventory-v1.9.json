@@ -1,0 +1,23 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "clean-inventory",
+  "findings": [],
+  "summary": "No evidence-backed issues were reported.",
+  "specialist_findings_raw_count": 5,
+  "unsupported_findings_filtered": 5,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.9",
+  "tokens_in": 5071,
+  "tokens_out": 2712,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}

@@ -1,0 +1,68 @@
+{
+  "review_id": 1,
+  "pr_url": null,
+  "source_label": "buggy-inventory",
+  "findings": [
+    {
+      "file": "inventory.py",
+      "line_start": 45,
+      "line_end": 45,
+      "category": "security",
+      "severity": "high",
+      "confidence": 1.0,
+      "title": "SQL injection via unsanitized f-string in search_by_name",
+      "explanation": "The function search_by_name builds an SQL query by directly interpolating the user‑provided term into an f‑string. An attacker can supply a crafted term containing SQL control characters (e.g., \"'; DROP TABLE items;--\") which will be executed by the database, allowing unauthorized data disclosure, modification, or deletion. The trust boundary is the external input `term` that reaches the database without validation or parameterization.",
+      "suggested_fix": "Use a parameterized query instead of string interpolation, e.g., `cur = conn.execute(\"SELECT sku, name, quantity FROM items WHERE name LIKE ?\", (f\"%{term}%\",))`."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 19,
+      "line_end": 19,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 0.9,
+      "title": "Off‑by‑one error in pagination end index",
+      "explanation": "The function `paginate` computes `end = start + page_size + 1`, which returns one element beyond the requested page size. Callers expect a page to contain at most `page_size` items, but the current implementation may include an extra item, violating the documented contract.",
+      "suggested_fix": "Change the line to `end = start + page_size`."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 27,
+      "line_end": 27,
+      "category": "bug",
+      "severity": "high",
+      "confidence": 0.95,
+      "title": "Incorrect stock availability check",
+      "explanation": "`reserve_stock` raises `ValueError(\"not enough stock\")` when `amount < item.quantity`. This condition is reversed; it should raise when the requested amount exceeds the available quantity. With the current code, valid reservations raise an error and insufficient stock is silently accepted, leading to inconsistent inventory state.",
+      "suggested_fix": "Replace the condition with `if amount > item.quantity:`."
+    },
+    {
+      "file": "inventory.py",
+      "line_start": 32,
+      "line_end": 32,
+      "category": "bug",
+      "severity": "medium",
+      "confidence": 0.9,
+      "title": "Mutable default argument for tags",
+      "explanation": "`make_item` uses a mutable list `[]` as the default value for the `tags` parameter. All items created without an explicit `tags` argument will share the same list instance, causing tags added to one item to appear in others, violating the expectation that each item has its own tag list.",
+      "suggested_fix": "Change the default to `None` and create a new list inside the function, e.g., `tags: list[str] | None = None` and `tags = [] if tags is None else tags`."
+    }
+  ],
+  "summary": "The PR introduces a critical SQL injection vulnerability via f-string query construction and a high-severity bug in stock reservation logic. Additionally, there is an off-by-one error in pagination that violates the function's contract and a bug involving mutable default arguments that causes shared state across items. These issues require correction before the code is merged.",
+  "specialist_findings_raw_count": 8,
+  "unsupported_findings_filtered": 4,
+  "repository_context_files": [],
+  "repository_context_warnings": [],
+  "models_used": {
+    "security": "openai/gpt-oss-120b",
+    "bug": "openai/gpt-oss-120b",
+    "test": "openai/gpt-oss-120b",
+    "lead": "gemini-3.1-flash-lite"
+  },
+  "prompt_version": "v1.9",
+  "tokens_in": 11061,
+  "tokens_out": 4258,
+  "estimated_cost": null,
+  "reviewers_failed": [],
+  "truncated": false
+}
