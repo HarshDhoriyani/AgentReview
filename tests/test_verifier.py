@@ -129,3 +129,18 @@ def test_verifier_failure_keeps_candidate_and_reports_it(monkeypatch: pytest.Mon
     assert len(seen) == 1
     assert "verifier" in result.reviewers_failed
 
+
+def test_verifier_quota_failure_still_allows_google_merge(monkeypatch):
+    from types import SimpleNamespace
+
+    async def verify(*args, **kwargs):
+        return parse_verifier_response(SimpleNamespace(
+            status="ERROR", content="429 Daily requests exceeded. Try again in 14m24s",
+        ))
+
+    seen, result = _run(monkeypatch, Settings(_env_file=None, verifier_enabled=True), verify)
+    assert len(seen) == len(result.findings) == 1
+    assert result.reviewers_failed == ["verifier"]
+    assert result.reviewer_failures["verifier"].reason == "daily_quota"
+    assert result.reviewer_failures["verifier"].retry_after_seconds == 864
+
