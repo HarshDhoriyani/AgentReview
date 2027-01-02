@@ -69,6 +69,32 @@ python -m streamlit run .\app\main.py
 
 Open the local URL printed by Streamlit. Select **GitHub pull request** and enter a pull request URL, or select **Paste a diff** and provide a unified diff.
 
+## Provider failures and retries
+
+The app retries temporary outages and short rate limits up to three attempts per call. It uses exponential backoff and honors longer provider hints. A daily quota error or a suggested delay over 60 seconds ends that call immediately. Authentication errors, exhausted rate limits and daily quotas stop queued calls to the same provider for that review. Requests already in flight can still finish.
+
+Incomplete reviews show the affected reviewers, provider, failure type and any suggested wait. These details are saved in review history. An unavailable verifier leaves candidates unverified. If the lead fails, the app retains the grounded findings. Older reviews still load with their original reviewer names.
+
+## Resume live benchmarks locally
+
+Live trials use the configured API keys and consume quota. The pinned fixture commits must be available in a sibling checkout named `code-review-benchmark`. Use a dedicated directory for each revision and model configuration.
+
+On Windows with PowerShell 7, the launcher locates this checkout, its virtual environment and its `.env` from the script path. It runs 12 current-version reviews by default. Relative output paths are resolved from the project root. Use the same command after an interruption.
+
+```powershell
+pwsh -NoProfile -File .\benchmark\resume.ps1 -OutputDirectory benchmark/local-run
+```
+
+The launcher spaces current Groq call starts by 19 seconds and allows 86,400 seconds of total quota waiting per invocation. Override with `-IntervalSeconds` or `-WaitSeconds`. Add `-IncludeBaseline` in a fresh directory to also run the archived v1.7 comparison. The archived code uses its original request pacing. A second launcher targeting the same folder cannot run concurrently.
+
+For a local scheduler use the absolute script path on a machine with the checkout available. The script runs until completion, failure or the wait budget is exhausted. It does not install a scheduled task. The equivalent current-only command from the project root on any platform is
+
+```sh
+python benchmark/run_paired.py benchmark/local-run --current-only --interval 19 --wait-seconds 86400
+```
+
+The runner validates completed trials, saves each successful JSON file atomically and retries an interrupted trial from its beginning. If the provider gives no retry time, it uses 60 seconds for a short limit or 24 hours for a daily quota. When the wait exceeds the remaining budget, the runner records the next attempt time in `.benchmark-retry` and exits with code 75. Restarting early respects that deadline. The Python runner defaults to zero automatic wait. Inspect invalid or mismatched files before resuming. Non-quota failures stop the run.
+
 ## Tests
 
 Run the test suite from the project root:
