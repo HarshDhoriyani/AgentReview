@@ -11,7 +11,7 @@ def create_bug_agent(model_name: str, api_key: str | None = None) -> Agent:
 
     return Agent(
         name="Bug Reviewer",
-        model=Groq(id=model_name, api_key=api_key),
+        model=Groq(id=model_name, api_key=api_key, max_retries=0),
         instructions=[BUG_SYSTEM_PROMPT],
         output_schema=BugFindings,
         parse_response=True,
