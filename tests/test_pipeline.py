@@ -564,3 +564,78 @@ def test_test_gaps_require_existing_file_and_complete_context(monkeypatch, scena
     titles = [f.title for f in result.findings]
     assert ("Gap" in titles) == (scenario == "complete")
     assert ("Weak assertion" in titles) == (scenario != "truncated")
+
+def test_daily_quota_stops_queued_calls_and_survives_history(monkeypatch):
+    from types import SimpleNamespace
+    from app.agents.responses import parse_specialist_response
+
+    calls = []
+
+    async def limited(*args, **kwargs):
+        calls.append(1)
+        return parse_specialist_response(SimpleNamespace(
+            status="ERROR",
+            content='{"error":{"message":"Requests per day (RPD). Try again in 14m24s. private-value","code":"rate_limit_exceeded"}}',
+        ))
+
+    _patch(monkeypatch, security=limited, bug=limited, test=limited)
+    storage = ReviewStorage("sqlite:///:memory:")
+    result = asyncio.run(pipeline.run_review(
+        "", [DiffFile("app.py", "modified", "app.py", ())],
+        [make_chunk("app.py", n, n, "+danger()") for n in (1, 20)],
+        settings=Settings(_env_file=None, concurrency=1), storage=storage,
+    ))
+    assert calls == [1]
+    assert result.reviewers_failed == ["bug", "security", "test"]
+    assert "incomplete" in result.summary.lower()
+    assert result.reviewer_failures["bug"].reason == "daily_quota"
+    assert result.reviewer_failures["test"].retry_after_seconds == 864
+    assert "private-value" not in result.model_dump_json()
+    assert storage.get_review(result.review_id).result == result
+    storage.close()
+
+
+def test_agno_error_response_recovers_on_retry(monkeypatch):
+    from types import SimpleNamespace
+    from app.agents.responses import parse_specialist_response
+
+    calls = []
+    progress = []
+
+    async def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return parse_specialist_response(SimpleNamespace(
+                status="ERROR", content="Rate limit reached. Try again in 10ms.",
+            ))
+        return SpecialistReview()
+
+    _patch(monkeypatch, bug=flaky)
+    result = asyncio.run(pipeline.run_review(
+        "", [], [make_chunk("app.py", 1, 1, "+danger()")],
+        settings=Settings(_env_file=None, database_url="sqlite:///:memory:"),
+        progress_callback=progress.append,
+    ))
+    assert len(calls) == 2
+    assert any("Groq retry" in step for step in progress)
+    assert not result.reviewer_failures
+
+
+def test_google_auth_error_preserves_grounded_findings(monkeypatch):
+    from types import SimpleNamespace
+    from app.agents.responses import parse_lead_response
+
+    async def security(*args, **kwargs):
+        return SpecialistReview(findings=[_finding()])
+
+    async def lead(*args, **kwargs):
+        return parse_lead_response(SimpleNamespace(status="ERROR", content="403 Forbidden"))
+
+    _patch(monkeypatch, security=security, lead=lead)
+    result = asyncio.run(pipeline.run_review(
+        "", [], [make_chunk("app.py", 1, 1, "+danger()")],
+        settings=Settings(_env_file=None, database_url="sqlite:///:memory:"),
+    ))
+    assert len(result.findings) == 1
+    assert result.reviewer_failures["lead"].provider == "Google"
+    assert result.reviewer_failures["lead"].reason == "authentication"

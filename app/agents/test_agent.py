@@ -11,7 +11,7 @@ def create_test_agent(model_name: str, api_key: str | None = None) -> Agent:
 
     return Agent(
         name="Test Reviewer",
-        model=Groq(id=model_name, api_key=api_key),
+        model=Groq(id=model_name, api_key=api_key, max_retries=0),
         instructions=[TEST_SYSTEM_PROMPT],
         output_schema=CoverageFindings,
         parse_response=True,

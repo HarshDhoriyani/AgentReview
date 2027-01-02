@@ -95,6 +95,24 @@ class LeadReview(BaseModel):
     usage: AgentUsage = Field(default_factory=AgentUsage)
 
 
+class ReviewerFailure(BaseModel):
+    provider: Literal["Groq", "Google"]
+    reason: str
+    retry_after_seconds: int | None = Field(default=None, ge=0)
+
+    def describe(self) -> str:
+        message = {
+            "daily_quota": "Daily quota exhausted.",
+            "rate_limit": "Rate limit reached.",
+            "authentication": "Check the API key and model permissions.",
+            "unavailable": "Service unavailable or request timed out.",
+            "invalid_response": "The model returned an invalid response.",
+        }.get(self.reason, "The provider request failed.")
+        if self.retry_after_seconds is not None:
+            message += f" Suggested wait at failure time was {self.retry_after_seconds} seconds."
+        return f"{self.provider} — {message}"
+
+
 class ReviewResult(BaseModel):
     """The final result of reviewing one pull request or raw diff."""
 
@@ -115,6 +133,7 @@ class ReviewResult(BaseModel):
     tokens_out: int | None = Field(default=None, ge=0)
     estimated_cost: float | None = Field(default=None, ge=0.0)
     reviewers_failed: list[str] = Field(default_factory=list)
+    reviewer_failures: dict[str, ReviewerFailure] = Field(default_factory=dict)
     truncated: bool = False
 
 

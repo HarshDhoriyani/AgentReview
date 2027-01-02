@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -14,9 +15,9 @@ from app.config import Settings
 from app.ingestion.chunker import ReviewChunk, chunk_diff, is_test_path
 from app.ingestion.diff_parser import DiffFile
 from app.ingestion.grounding import ground_findings
-from app.models.schemas import AgentUsage, BugFinding, Finding, ReviewResult
+from app.models.schemas import AgentUsage, BugFinding, Finding, ReviewerFailure, ReviewResult
 from app.storage.db import ReviewStorage
-from app.utils.retry import retry_async
+from app.utils.retry import ProviderBlocked, ProviderError, classify_error, retry_async
 
 logger = logging.getLogger(__name__)
 _TEST_CONTEXT_CHAR_BUDGET = 4000
@@ -36,6 +37,7 @@ async def run_review(
     repository_context_warnings: tuple[str, ...] = (),
     storage: ReviewStorage | None = None,
     progress_callback: Callable[[str], None] | None = None,
+    groq_interval_seconds: float = 0,
 ) -> ReviewResult:
     """Run specialists per chunk, ground every claim, then let the lead select."""
 
@@ -54,9 +56,47 @@ async def run_review(
     semaphore = asyncio.Semaphore(settings.concurrency)
     groq_key = settings.groq_api_key or None
 
-    async def call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    failures: dict[str, ReviewerFailure] = {}
+    blocked: dict[str, ProviderError] = {}
+    cooldown: dict[str, float] = {}
+    loop = asyncio.get_running_loop()
+
+    async def call(role: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        provider = "Google" if role == "lead" else "Groq"
+
+        async def attempt() -> Any:
+            while provider not in blocked:
+                remaining = cooldown.get(provider, 0) - loop.time()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(remaining)
+            if provider in blocked:
+                raise ProviderBlocked(blocked[provider])
+            if provider == "Groq" and groq_interval_seconds > 0:
+                cooldown[provider] = loop.time() + groq_interval_seconds
+            return await fn(*args, **kwargs)
+
+        def backoff(wait: float) -> None:
+            cooldown[provider] = max(cooldown.get(provider, 0), loop.time() + wait)
+            report(f"{provider} retry in {math.ceil(wait)}s ({role})")
+
         async with semaphore:
-            return await retry_async(lambda: fn(*args, **kwargs))
+            try:
+                return await retry_async(attempt, on_retry=backoff)
+            except Exception as error:
+                failure = classify_error(error)
+                if failure.reason in {"authentication", "daily_quota", "rate_limit"}:
+                    blocked[provider] = failure
+                detail = ReviewerFailure(
+                    provider=provider, reason=failure.reason,
+                    retry_after_seconds=(
+                        math.ceil(failure.retry_after) if failure.retry_after is not None else None
+                    ),
+                )
+                if failures.get(role) != detail:
+                    failures[role] = detail
+                    logger.warning("%s reviewer: %s", role, detail.describe())
+                raise
 
     async def review_chunk(chunk: ReviewChunk) -> list[tuple[str, Any]]:
         file_context = (
@@ -80,8 +120,8 @@ async def run_review(
         ]
         outcomes = await asyncio.gather(
             *(
-                call(fn, chunk_input, settings.specialist_model, groq_key, **kwargs)
-                for _, fn, kwargs in roles
+                call(role, fn, chunk_input, settings.specialist_model, groq_key, **kwargs)
+                for role, fn, kwargs in roles
             ),
             return_exceptions=True,
         )
@@ -91,7 +131,6 @@ async def run_review(
     chunk_outcomes = await asyncio.gather(*(review_chunk(c) for c in chunks))
 
     report("Grounding findings in the diff")
-    failed: set[str] = set()
     usages: list[AgentUsage] = []
     # Preserve the originating hunk for cross-file verification.
     unique: dict[tuple[str, int, str, str], tuple[Finding, ReviewChunk]] = {}
@@ -99,8 +138,8 @@ async def run_review(
     for chunk, outcomes in zip(chunks, chunk_outcomes):
         for role, outcome in outcomes:
             if isinstance(outcome, BaseException):
-                logger.warning("%s reviewer failed: %s", role, outcome)
-                failed.add(role)
+                if isinstance(outcome, asyncio.CancelledError):
+                    raise outcome
                 continue
             usages.append(outcome.usage)
             raw_count += len(outcome.findings)
@@ -154,6 +193,7 @@ async def run_review(
                 context += "\n" + _serialize_file_context(candidate.file, complete[candidate.file])
             try:
                 review = await call(
+                    "verifier",
                     verify_candidate,
                     claim,
                     diff_text,
@@ -162,8 +202,6 @@ async def run_review(
                     groq_key,
                 )
             except Exception:
-                logger.exception("Verifier failed; keeping candidate unverified.")
-                failed.add("verifier")
                 return True  # fail open, and show the failure in the result
             usages.append(review.usage)
             return review.keep
@@ -176,6 +214,7 @@ async def run_review(
         payload = [{"id": i, **c.model_dump()} for i, c in enumerate(candidates)]
         try:
             merge = await call(
+                "lead",
                 merge_findings,
                 payload,
                 pr_title,
@@ -189,16 +228,16 @@ async def run_review(
             selected = [candidates[i] for i in kept_ids]
             summary = merge.summary if selected else "No evidence-backed issues were reported."
         except Exception:
-            logger.exception("Lead reviewer failed; listing grounded findings unmerged.")
-            failed.add("lead")
             selected = list(candidates)
             summary = "The lead reviewer failed, so grounded findings are listed without merging."
     else:
         selected = []
         summary = "No evidence-backed issues were reported."
 
-    failed_list = sorted(failed)
+    failed_list = sorted(failures)
     incomplete = bool(failed_list)
+    if incomplete and not selected:
+        summary = "Review incomplete. No findings were confirmed in the completed checks."
     result = ReviewResult(
         pr_url=pr_url,
         source_label=source_label,
@@ -219,6 +258,7 @@ async def run_review(
         tokens_out=_sum_metric(usages, "output_tokens", incomplete),
         estimated_cost=_sum_metric(usages, "cost", incomplete),
         reviewers_failed=failed_list,
+        reviewer_failures=failures,
         truncated=truncated,
     )
 
@@ -230,7 +270,7 @@ async def run_review(
     finally:
         if owns_storage:
             review_storage.close()
-    report("Review complete")
+    report("Review incomplete" if incomplete or truncated else "Review complete")
     return result.model_copy(update={"review_id": review_id})
 
 

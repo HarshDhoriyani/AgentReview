@@ -9,6 +9,15 @@ from app.models.schemas import (
     VerifierReview,
     VerifierVerdict,
 )
+from app.utils.retry import classify_error
+
+
+def _content(response: Any) -> Any:
+    """Agno can return an error run instead of raising the provider exception."""
+    status = getattr(response, "status", None)
+    if str(getattr(status, "value", status)).upper() == "ERROR":
+        raise classify_error(RuntimeError(getattr(response, "content", "")))
+    return response.content
 
 
 def parse_specialist_response(
@@ -16,7 +25,7 @@ def parse_specialist_response(
 ) -> SpecialistReview:
     """Validate structured specialist findings and extract run metrics."""
 
-    content = response.content
+    content = _content(response)
     if isinstance(content, schema):
         structured = content
     elif isinstance(content, dict):
@@ -34,7 +43,7 @@ def parse_specialist_response(
 def parse_lead_response(response: Any) -> LeadReview:
     """Validate structured lead output and extract run metrics."""
 
-    content = response.content
+    content = _content(response)
     if isinstance(content, LeadMerge):
         structured = content
     elif isinstance(content, dict):
@@ -51,7 +60,7 @@ def parse_lead_response(response: Any) -> LeadReview:
 def parse_verifier_response(response: Any) -> VerifierReview:
     """Validate the verifier's yes/no verdict and extract run metrics."""
 
-    content = response.content
+    content = _content(response)
     if isinstance(content, VerifierVerdict):
         structured = content
     elif isinstance(content, dict):

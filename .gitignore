@@ -6,3 +6,5 @@ __pycache__/
 reviews.db
 *.db
 benchmark/*-source.zip
+.benchmark-retry
+.benchmark-running

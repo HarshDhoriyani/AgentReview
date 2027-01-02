@@ -25,3 +25,25 @@ def test_findings_are_grouped_in_severity_order_and_keep_indexes() -> None:
 
     assert list(grouped) == ["critical", "high", "low"]
     assert [index for index, _ in grouped["critical"]] == [1, 3]
+
+
+def test_incomplete_review_never_displays_clean_success(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from app import main
+    from app.models.schemas import ReviewerFailure, ReviewResult
+
+    ui = MagicMock()
+    monkeypatch.setattr(main, "st", ui)
+    result = ReviewResult(
+        source_label="test", prompt_version="v1.9", summary="Incomplete",
+        reviewers_failed=["verifier"],
+        reviewer_failures={"verifier": ReviewerFailure(
+            provider="Groq", reason="daily_quota", retry_after_seconds=864,
+        )},
+    )
+    main._render_review(SimpleNamespace(result=result), MagicMock())
+    ui.success.assert_not_called()
+    assert "could not be verified" in str(ui.warning.call_args_list)
+    assert "Groq" in str(ui.caption.call_args_list)
+    assert "864 seconds" in str(ui.caption.call_args_list)
