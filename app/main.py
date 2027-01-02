@@ -62,10 +62,11 @@ def _render_review(
     if result.truncated:
         st.warning("The review was truncated because the chunk limit was reached.")
     if result.reviewers_failed:
-        st.warning(
-            "Some specialist reviewers failed: "
-            + ", ".join(result.reviewers_failed)
-        )
+        st.warning("Review incomplete. Failed reviewers: " + ", ".join(result.reviewers_failed))
+        for role, failure in result.reviewer_failures.items():
+            st.caption(f"{role.capitalize()} · {failure.describe()}")
+        if "verifier" in result.reviewers_failed:
+            st.warning("Some findings could not be verified and were retained for manual review.")
     if result.repository_context_files:
         st.caption(
             "Complete changed-file context included: "
@@ -100,7 +101,8 @@ def _render_review(
     st.subheader(f"Findings ({len(result.findings)})")
     groups = group_findings_by_severity(result.findings)
     if not groups:
-        st.success("No findings were reported.")
+        if not result.reviewers_failed and not result.truncated:
+            st.success("No findings were reported.")
         return
 
     labels = ("Undecided", "Accept", "Dismiss")
@@ -217,7 +219,7 @@ def _start_review(
             )
         )
         st.session_state["current_review_id"] = result.review_id
-        return True
+        return not (result.reviewers_failed or result.truncated)
     except (GitHubClientError, ValueError) as error:
         logger.warning("Could not complete the code review: %s", error)
         st.error(str(error))
@@ -264,7 +266,7 @@ def main() -> None:
                     progress=lambda stage: status.update(label=stage),
                 )
                 status.update(
-                    label="Review finished" if success else "Review failed",
+                    label="Review finished" if success else "Review incomplete or failed",
                     state="complete" if success else "error",
                 )
 
@@ -284,7 +286,7 @@ def main() -> None:
                     progress=lambda stage: status.update(label=stage),
                 )
                 status.update(
-                    label="Review finished" if success else "Review failed",
+                    label="Review finished" if success else "Review incomplete or failed",
                     state="complete" if success else "error",
                 )
 
